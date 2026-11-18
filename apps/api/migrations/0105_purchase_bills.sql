@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0094 — Purchase side of the IRD registers: supplier bills and purchase
+-- 0105 — Purchase side of the IRD registers: supplier bills and purchase
 -- returns (procedure 2082 §6.3(क), Annex 6 §3 Purchase Book).
 --
 -- A café already records what it spends as expenses (0006 …). For a VAT café

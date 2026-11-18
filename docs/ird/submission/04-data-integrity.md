@@ -4,7 +4,7 @@
 
 ## 1. What cannot change
 
-Once issued, these records are permanent. No application user can edit or delete them, and neither can the database owner. Every table has a database trigger that refuses `UPDATE` and `DELETE` outright and raises a bilingual error (`fiscal_forbid_mutation`, migrations 0090–0094):
+Once issued, these records are permanent. No application user can edit or delete them, and neither can the database owner. Every table has a database trigger that refuses `UPDATE` and `DELETE` outright and raises a bilingual error (`fiscal_forbid_mutation`, migrations 0101–0105):
 
 | Record | Table(s) |
 |---|---|
@@ -27,7 +27,7 @@ Corrections never edit the original. A **reverse entry** cancels a bill (same da
 ## 3. Proving nothing was altered
 
 - **Per-document hash.** Every invoice and credit note stores the SHA-256 of its printed content (`content_hash`). Recomputing it from the stored row and comparing it shows whether the row is unchanged.
-- **Hash-chained activity log.** Each café's activity log is a hash chain (migration 0095): every entry carries `chain_seq`, the previous entry's hash and its own hash. `audit_chain_verify(<café>)` walks the chain and names the first entry that does not match. A test edits one entry as the database owner and confirms the chain flags exactly that entry. The check is shown on Reports → IRD registers → Audit trail.
+- **Hash-chained activity log.** Each café's activity log is a hash chain (migration 0106): every entry carries `chain_seq`, the previous entry's hash and its own hash. `audit_chain_verify(<café>)` walks the chain and names the first entry that does not match. A test edits one entry as the database owner and confirms the chain flags exactly that entry. The check is shown on Reports → IRD registers → Audit trail.
 - **Derived status.** "Printed", "reported to IRD" and "active" are derived from append-only tables (`print_log`, `cbms_submissions`, `credit_notes`). An invoice row therefore never needs updating, and nothing is ever allowed to update it.
 
 ## 4. Who can write at all

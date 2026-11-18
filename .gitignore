@@ -10,6 +10,7 @@ build/
 *.exe
 apps/api/bin/
 apps/api/server
+apps/api/irdsample
 apps/api/tmp/
 apps/api/build-errors.log
 

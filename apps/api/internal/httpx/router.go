@@ -484,7 +484,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 			r.Route("/expenses", func(r chi.Router) {
 				r.With(auth.Require("expense:read")).Get("/", api.ListExpenses)
 				r.With(auth.Require("expense:create")).Post("/", api.CreateExpense)
-				// IRD purchase register (0094): the supplier-bill detail of an expense.
+				// IRD purchase register (0105): the supplier-bill detail of an expense.
 				r.With(auth.Require("expense:read")).Get("/{id}/purchase-bill", api.GetPurchaseBill)
 				r.With(auth.Require("expense:create")).Post("/{id}/purchase-bill", api.CreatePurchaseBill)
 				r.With(auth.Require("expense:read")).Get("/vendors", api.ListExpenseVendors)

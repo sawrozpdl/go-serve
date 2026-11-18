@@ -65,7 +65,7 @@ type Expense struct {
 	// Back-compat: generated column from paid_from='drawer'.
 	PaidFromDrawer bool `json:"paid_from_drawer"`
 	// HasPurchaseBill: the supplier-bill detail is in the IRD purchase
-	// register (0094); such an expense can no longer be deleted.
+	// register (0105); such an expense can no longer be deleted.
 	HasPurchaseBill bool                `json:"has_purchase_bill"`
 	ShiftID         *uuid.UUID          `json:"shift_id,omitempty"`
 	Allocations     []ExpenseAllocation `json:"allocations,omitempty"`
@@ -640,7 +640,7 @@ func reverseExpense(ctx context.Context, tx pgx.Tx, id uuid.UUID) (vendor string
 		}
 		return "", 0, err
 	}
-	// A supplier bill in the IRD purchase register (0094) is permanent; the
+	// A supplier bill in the IRD purchase register (0105) is permanent; the
 	// database refuses the delete too, but say why before any write.
 	var inRegister bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purchase_bills WHERE expense_id = $1)`, id).Scan(&inRegister); err != nil {

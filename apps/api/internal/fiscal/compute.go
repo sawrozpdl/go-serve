@@ -11,7 +11,7 @@ import (
 type OrderTotals struct {
 	SubtotalCents      int64  // Σ qty × unit price, as charged (VAT-inclusive for a VAT café)
 	DiscountCents      int64  // as charged
-	ServiceChargeCents int64  // always 0 for a fiscal café (0089)
+	ServiceChargeCents int64  // always 0 for a fiscal café (0100)
 	TaxCents           int64  // VAT
 	TotalCents         int64  // what was paid
 	VatMode            string // none | inclusive | exclusive

@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0089 — Fiscal profiles: a café's tax registration and IRD e-billing mode
+-- 0100 — Fiscal profiles: a café's tax registration and IRD e-billing mode
 --
 -- First migration of the IRD compliance epic (docs/ird/COMPLIANCE.md). It adds
 -- the registration a café bills under and the one-way switch that turns on

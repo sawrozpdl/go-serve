@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0096 — The IRD Standard View (procedure 2082 §6.1(छ), Annex 5; 2074 §6(ङ)
+-- 0107 — The IRD Standard View (procedure 2082 §6.1(छ), Annex 5; 2074 §6(ङ)
 -- "Materialized View").
 --
 -- One row per issued invoice with the 20 attributes IRD names, in IRD's order

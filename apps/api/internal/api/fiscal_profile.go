@@ -17,7 +17,7 @@ import (
 
 // =========================================================================
 // Fiscal profile — a café's IRD registration and the one-way fiscal switch.
-// Migration 0089 holds the invariants; these handlers explain them.
+// Migration 0100 holds the invariants; these handlers explain them.
 // =========================================================================
 
 // FiscalProfileDTO is the owner-facing profile. The CBMS password is never

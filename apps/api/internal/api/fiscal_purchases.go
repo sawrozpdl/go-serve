@@ -15,7 +15,7 @@ import (
 )
 
 // =========================================================================
-// IRD purchase register (0094): supplier bills on expenses, and returns.
+// IRD purchase register (0105): supplier bills on expenses, and returns.
 // =========================================================================
 
 func writeFiscalErr(w http.ResponseWriter, err error) {

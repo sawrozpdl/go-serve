@@ -67,7 +67,7 @@ import (
 //	                                       (it is frozen evidence), so every
 //	                                       "net of returns" figure subtracts
 //	                                       this explicitly. VAT RETURNED is
-//	                                       Σ credit_notes.vat_cents. See 0093.
+//	                                       Σ credit_notes.vat_cents. See 0104.
 //
 // Why net revenue and not menu item sales for profit: menu item sales ignores
 // discounts entirely (a 10% discount does not reduce it), and for an

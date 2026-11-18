@@ -61,7 +61,7 @@ func (r Registration) Valid() bool {
 }
 
 // VATRatePct is the statutory VAT rate the database insists on for a VAT café
-// in fiscal mode (fiscal_tax_settings_violation, migration 0089).
+// in fiscal mode (fiscal_tax_settings_violation, migration 0100).
 const VATRatePct = "13"
 
 // Profile is a café's fiscal_profiles row. A tenant without a row has the zero

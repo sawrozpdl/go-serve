@@ -5206,7 +5206,7 @@ export function useDecideInsight() {
 }
 
 // =========================================================================
-// IRD fiscal profile (0089) — owner-only (fiscal:manage)
+// IRD fiscal profile (0100) — owner-only (fiscal:manage)
 // =========================================================================
 
 export function useFiscalProfile(enabled = true) {
@@ -5244,7 +5244,7 @@ export function useEnableFiscalMode() {
 }
 
 // =========================================================================
-// IRD invoices (0090/0091) — fiscal:print
+// IRD invoices (0101/0102) — fiscal:print
 // =========================================================================
 
 export function useOrderInvoice(orderId: string | undefined, enabled = true) {
@@ -5316,7 +5316,7 @@ export function usePrintCreditNote() {
 }
 
 // =========================================================================
-// IRD purchase register (0094)
+// IRD purchase register (0105)
 // =========================================================================
 
 /** The expense's supplier bill, or null when none is recorded yet. */

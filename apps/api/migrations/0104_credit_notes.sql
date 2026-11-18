@@ -2,10 +2,10 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0093 — Corrections to issued IRD invoices: sales returns and reverse
+-- 0104 — Corrections to issued IRD invoices: sales returns and reverse
 -- entries, and the money they give back.
 --
--- An issued invoice is never edited or deleted (0090). Procedure 2082
+-- An issued invoice is never edited or deleted (0101). Procedure 2082
 -- §6.2(ज) gives two ways to correct one, each with a reason and each in its
 -- own register:
 --

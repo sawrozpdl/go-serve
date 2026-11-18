@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0095 — Hash-chained activity log (procedure 2082 §6.3(ख)(ग), 2074 §6(ञ)).
+-- 0106 — Hash-chained activity log (procedure 2082 §6.3(ख)(ग), 2074 §6(ञ)).
 --
 -- audit_log was already append-only for the app role (SELECT/INSERT grants
 -- only). That stops the application, not a database owner. Chaining makes any

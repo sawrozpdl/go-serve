@@ -2,10 +2,10 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0090 — IRD fiscal documents: invoices, order slips, gap-free numbering, and
+-- 0101 — IRD fiscal documents: invoices, order slips, gap-free numbering, and
 -- the immutability that makes them evidence.
 --
--- Only a café in fiscal mode (0089) gets these rows. For everyone else the
+-- Only a café in fiscal mode (0100) gets these rows. For everyone else the
 -- tables stay empty and nothing changes.
 --
 -- WHAT AN INVOICE IS
@@ -39,7 +39,7 @@
 -- year). The issuing transaction takes the row with FOR UPDATE, uses it and
 -- increments it, so the number is consumed only if the bill commits: a rolled
 -- back settle leaves no gap. The trigger lets next_value move forward by
--- exactly one and nothing else. A branch's outlet code (0089) is printed in
+-- exactly one and nothing else. A branch's outlet code (0100) is printed in
 -- front of the number, which keeps (PAN, FY, number) unique at CBMS across the
 -- branches of one business.
 --

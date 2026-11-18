@@ -71,7 +71,7 @@ export type Me = {
   business?: BusinessInfo;
   /** Branches of that business the user can enter (includes the active one). */
   branches?: Branch[];
-  /** IRD fiscal status of the active café (0089). Absent without a tenant. */
+  /** IRD fiscal status of the active café (0100). Absent without a tenant. */
   fiscal?: FiscalSummary;
   /** Running server build, e.g. "Go Serve 1.0.0" (IRD lists software by version). */
   server_version?: string;

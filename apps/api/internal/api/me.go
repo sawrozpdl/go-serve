@@ -57,7 +57,7 @@ type MeResponse struct {
 	// exactly what they always have.
 	Business *BusinessInfo `json:"business,omitempty"`
 	Branches []Branch      `json:"branches,omitempty"`
-	// IRD fiscal status of the active café (0089). The POS reads it to decide
+	// IRD fiscal status of the active café (0100). The POS reads it to decide
 	// between an IRD invoice and a "Not a tax invoice" receipt. Absent when no
 	// tenant is active.
 	Fiscal *FiscalSummary `json:"fiscal,omitempty"`

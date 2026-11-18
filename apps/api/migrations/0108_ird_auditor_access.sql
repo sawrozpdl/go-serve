@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0097 — Read-only database access for IRD officers (procedure 2082 §11(क)–
+-- 0108 — Read-only database access for IRD officers (procedure 2082 §11(क)–
 -- (घ), §7.2; 2074 §7(ख)(३), §9).
 --
 -- IRD may inspect the server. On a shared multi-tenant database that must
@@ -63,7 +63,7 @@ $fn$;
 REVOKE ALL ON FUNCTION ird_can_see(uuid) FROM PUBLIC;
 
 -- Standard View (Annex 5) across the granted taxpayers. It repeats the
--- ird_materialized_view (0096) definition on the base tables rather than
+-- ird_materialized_view (0107) definition on the base tables rather than
 -- selecting from it: that view is security_invoker, and a nested invoker view
 -- checks privileges as the CONNECTED user (the officer, who has no rights on
 -- the base tables) even inside an owner-rights view. Keep the two in step.

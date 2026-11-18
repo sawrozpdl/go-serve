@@ -1,4 +1,4 @@
-// IRD electronic billing (docs/ird/COMPLIANCE.md). Migration 0089 onward.
+// IRD electronic billing (docs/ird/COMPLIANCE.md). Migration 0100 onward.
 
 /** How a café is registered with IRD. */
 export type FiscalRegistration = 'none' | 'pan' | 'vat';
@@ -333,7 +333,7 @@ export type CreditNotePrintResponse = {
   credit_note: CreditNote;
 };
 
-/** Supplier-bill detail of an expense, for the IRD purchase register (0094). */
+/** Supplier-bill detail of an expense, for the IRD purchase register (0105). */
 export type PurchaseBill = {
   id: string;
   expense_id: string;

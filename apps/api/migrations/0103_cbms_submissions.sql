@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0092 — CBMS outbox: every fiscal document's journey to IRD's Central
+-- 0103 — CBMS outbox: every fiscal document's journey to IRD's Central
 -- Billing Monitoring System.
 --
 -- Procedure 2082 §6.4(क), §7.2(ङ): a cloud-hosted billing system must send

@@ -20,7 +20,7 @@ import (
 )
 
 // =========================================================================
-// Corrections to issued IRD invoices (0093): sales returns and reverse
+// Corrections to issued IRD invoices (0104): sales returns and reverse
 // entries. The invoice itself is never touched.
 // =========================================================================
 

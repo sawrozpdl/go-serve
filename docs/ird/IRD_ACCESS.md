@@ -16,7 +16,7 @@ The procedure requires:
 
 ## 2. Database access: one login per visit, per taxpayer
 
-These pieces come from migration 0097 and `infra/datahub/ird-access.sh`.
+These pieces come from migration 0108 and `infra/datahub/ird-access.sh`.
 
 - **`ird_auditor`** is a NOLOGIN group role. It can `SELECT` from five views and do nothing else. It cannot read raw tables, other cafés, settings or CBMS credentials, and it cannot write anything.
   - `ird_audit_standard_view`: Annex 5, all 20 attributes, plus `org`, `seller_pan` and `seller_name`.

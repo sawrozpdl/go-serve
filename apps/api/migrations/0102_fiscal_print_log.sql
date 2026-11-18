@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 
 -- =========================================================================
--- 0091 — IRD print log: every print of a fiscal document, counted.
+-- 0102 — IRD print log: every print of a fiscal document, counted.
 --
 -- Procedure 2082 §6.2(च) / 2074 §6(च): an invoice may be printed only once as
 -- the original; every later print must say "Copy of Original" with its count,
