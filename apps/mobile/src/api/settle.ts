@@ -10,7 +10,6 @@ import type {
   PaymentMethod,
   OrderAdjustment,
   AdjustmentType,
-  SettleQuote,
   CloseOrderResult,
   FiscalBuyer,
 } from '@cafe-mgmt/api-types';
