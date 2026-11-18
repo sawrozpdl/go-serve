@@ -76,12 +76,17 @@ import type {
   CapitalKind,
   CapitalPartner,
   CapitalResponse,
+  HardwareMovement,
+  HardwareProduct,
+  HardwareResponse,
+  HardwareSaleInput,
   PaidFrom,
   PersonInput,
   PlatformExpense,
   PlatformExpenseCategory,
   PlatformExpenseInput,
   ReceivedInto,
+  StockPurchaseInput,
   RevenueResponse,
   RevenueRow,
   StatementResponse,
@@ -316,12 +321,17 @@ export type {
   CapitalKind,
   CapitalPartner,
   CapitalResponse,
+  HardwareMovement,
+  HardwareProduct,
+  HardwareResponse,
+  HardwareSaleInput,
   PaidFrom,
   PersonInput,
   PlatformExpense,
   PlatformExpenseCategory,
   PlatformExpenseInput,
   ReceivedInto,
+  StockPurchaseInput,
   RevenueResponse,
   RevenueRow,
   StatementResponse,
@@ -4650,6 +4660,57 @@ export function useAdminDeleteCapitalEntry() {
   return useFinanceMutation<string>(
     (id) => request('POST', `/v1/super/finance/capital/${id}/delete`),
     { ok: 'Entry deleted', fail: 'Could not delete that entry' },
+  );
+}
+
+// --- Hardware resale (0099) ---
+
+export function useAdminHardware(range: FinanceRange = {}) {
+  return useQuery<HardwareResponse, ApiError>({
+    queryKey: ['super', 'finance', 'hardware', range],
+    queryFn: () => request('GET', `/v1/super/finance/hardware${rangeQuery(range)}`),
+  });
+}
+
+export function useAdminCreateStockPurchase() {
+  return useFinanceMutation<StockPurchaseInput & { product_name?: string }, { id: string; product_id: string }>(
+    ({ product_name: _name, ...body }) => request('POST', '/v1/super/finance/hardware/purchases', { body }),
+    {
+      ok: (v) => ({
+        message: `${v.qty} × ${v.product_name ?? v.new_product_name ?? 'stock'} added`,
+        hint: v.paid_from === 'out_of_pocket'
+          ? 'Counted as their investment'
+          : `${formatNPR(v.qty * v.unit_cost_cents)} moved into stock on hand`,
+      }),
+      fail: 'Could not add that stock',
+    },
+  );
+}
+
+export function useAdminCreateHardwareSale() {
+  return useFinanceMutation<
+    HardwareSaleInput & { product_name?: string },
+    { id: string; cost_cents: number; profit_cents: number }
+  >(({ product_name: _name, ...body }) => request('POST', '/v1/super/finance/hardware/sales', { body }), {
+    ok: (v, r) => ({
+      message: `${v.qty} × ${v.product_name ?? 'unit'} sold for ${formatNPR(v.qty * v.unit_price_cents)}`,
+      hint: `${r.profit_cents < 0 ? 'Loss' : 'Profit'} ${formatNPR(Math.abs(r.profit_cents))}`,
+    }),
+    fail: 'Could not record that sale',
+  });
+}
+
+export function useAdminDeleteStockPurchase() {
+  return useFinanceMutation<string>(
+    (id) => request('POST', `/v1/super/finance/hardware/purchases/${id}/delete`),
+    { ok: 'Stock purchase deleted', fail: 'Could not delete that purchase' },
+  );
+}
+
+export function useAdminDeleteHardwareSale() {
+  return useFinanceMutation<string>(
+    (id) => request('POST', `/v1/super/finance/hardware/sales/${id}/delete`),
+    { ok: 'Sale deleted — the units are back in stock', fail: 'Could not delete that sale' },
   );
 }
 

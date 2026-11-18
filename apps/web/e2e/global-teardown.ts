@@ -38,6 +38,12 @@ export default async function teardown() {
     sql(`DELETE FROM platform_capital_entries WHERE person_id IN (SELECT id FROM platform_people WHERE name LIKE 'E2E %');`);
     sql(`DELETE FROM platform_cash_entries WHERE expense_id IN (SELECT id FROM platform_expenses WHERE vendor LIKE 'E2E %');`);
     sql(`DELETE FROM platform_expenses WHERE vendor LIKE 'E2E %' OR paid_by_person_id IN (SELECT id FROM platform_people WHERE name LIKE 'E2E %');`);
+    // Hardware (0099): "E2E …" products and every purchase, sale and custody
+    // row hanging off them. Custody first — it RESTRICT-references both.
+    sql(`DELETE FROM platform_cash_entries WHERE stock_purchase_id IN (SELECT sp.id FROM platform_stock_purchases sp JOIN platform_products p ON p.id = sp.product_id WHERE p.name LIKE 'E2E %') OR hardware_sale_id IN (SELECT hs.id FROM platform_hardware_sales hs JOIN platform_products p ON p.id = hs.product_id WHERE p.name LIKE 'E2E %');`);
+    sql(`DELETE FROM platform_hardware_sales WHERE product_id IN (SELECT id FROM platform_products WHERE name LIKE 'E2E %');`);
+    sql(`DELETE FROM platform_stock_purchases WHERE product_id IN (SELECT id FROM platform_products WHERE name LIKE 'E2E %');`);
+    sql(`DELETE FROM platform_products WHERE name LIKE 'E2E %';`);
     sql(`DELETE FROM platform_people WHERE name LIKE 'E2E %';`);
 
     const fixtures = path.join(here, '.auth', 'fixtures.json');

@@ -861,6 +861,13 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 					r.Get("/capital", super.ListCapital)
 					r.Post("/capital", super.CreateCapitalEntry)
 					r.Post("/capital/{id}/delete", super.DeleteCapitalEntry)
+					// Hardware we buy and resell (0099): stock in at cost,
+					// sales out at weighted-average cost of goods sold.
+					r.Get("/hardware", super.ListHardware)
+					r.Post("/hardware/purchases", super.CreateStockPurchase)
+					r.Post("/hardware/purchases/{id}/delete", super.DeleteStockPurchase)
+					r.Post("/hardware/sales", super.CreateHardwareSale)
+					r.Post("/hardware/sales/{id}/delete", super.DeleteHardwareSale)
 				})
 
 				// Manual triggers for the nightly work. All three are

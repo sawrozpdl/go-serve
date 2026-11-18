@@ -21,6 +21,8 @@ type statementSnap struct {
 	CashPosition map[string]int64 `json:"cash_position"`
 	Capital      map[string]int64 `json:"capital"`
 	AllTime      map[string]int64 `json:"all_time"`
+	Hardware     map[string]int64 `json:"hardware"`
+	StockOnHand  int64            `json:"stock_on_hand_cents"`
 }
 
 func readStatement(t *testing.T, sf *superFixture) statementSnap {
@@ -229,6 +231,15 @@ func TestStatement_BalanceBridgeReconciles(t *testing.T) {
 		body["occurred_on"] = "2026-09-04"
 		createExpense(t, sf, body)
 	}
+	// Hardware (0099): stock bought every way an expense can be paid, and
+	// sold into every account, including cash into the collector's hands.
+	p := newProduct(t, sf, 3, 600000, nil)
+	buyStock(t, sf, p, 1, 900000)
+	newProduct(t, sf, 1, 40000, map[string]any{"paid_from": "person_cash", "paid_by_person_id": collector.String()})
+	newProduct(t, sf, 1, 70000, map[string]any{"paid_from": "out_of_pocket", "paid_by_person_id": founder.String()})
+	sell(t, sf, p, 1, 1000000, map[string]any{"received_into": "wallet"})
+	sell(t, sf, p, 1, 1100000, map[string]any{"received_into": "cash", "collected_by_person_id": collector.String()})
+	sell(t, sf, p, 1, 0, nil)
 
 	s := readStatement(t, sf)
 	cp, c, a := s.CashPosition, s.Capital, s.AllTime
@@ -236,8 +247,8 @@ func TestStatement_BalanceBridgeReconciles(t *testing.T) {
 		t.Errorf("total %d ≠ bank+wallet+held %d", cp["total_cents"],
 			cp["bank_cents"]+cp["wallet_cents"]+cp["held_by_people_cents"])
 	}
-	bridge := c["contributed_cents"] - c["withdrawn_cents"] + a["revenue_cents"] -
-		a["spent_from_funds_cents"] - cp["untracked_cash_cents"]
+	bridge := c["contributed_cents"] - c["withdrawn_cents"] + a["revenue_cents"] + a["hardware_sales_cents"] -
+		a["spent_from_funds_cents"] - a["stock_spent_from_funds_cents"] - cp["untracked_cash_cents"]
 	if bridge != cp["total_cents"] {
 		t.Errorf("bridge %d ≠ balance %d (off by %d)", bridge, cp["total_cents"], bridge-cp["total_cents"])
 	}

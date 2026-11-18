@@ -120,7 +120,7 @@ test.describe('super money — capital + company balance', () => {
   });
 
   test('every tab loads without an error state', async ({ page }) => {
-    for (const name of ['Revenue', 'Expenses', 'Cash', 'Capital', 'Balance']) {
+    for (const name of ['Revenue', 'Expenses', 'Hardware', 'Cash', 'Capital', 'Balance']) {
       await openTab(page, name);
       await expect(page.getByText(/^Could not load/)).toHaveCount(0);
     }
@@ -195,6 +195,60 @@ test.describe('super money — capital + company balance', () => {
     await confirmDelete(page);
     await expect(row).toHaveCount(0);
     await expect.poll(() => readBalance(page)).toBe(before);
+  });
+
+  // Hardware resale (0099), the owner's worked example: two printers bought at
+  // 6,000, both sold at 10,000. Buying moves money into stock, not into a loss;
+  // selling books 8,000 of profit and leaves the company 8,000 better off.
+  test('buying and reselling printers books the margin, not the purchase', async ({ page }) => {
+    const product = `E2E Printer ${RUN}`;
+    const before = await readBalance(page);
+    const earnedBefore = await kpi(page, 'Earned to date');
+
+    await openTab(page, 'Hardware');
+    await page.getByRole('button', { name: /add stock/i }).click();
+    const buy = page.getByRole('dialog', { name: 'Add stock' });
+    // The picker defaults to an existing product when there is one; open it
+    // whatever it shows and type a new name.
+    await buy.locator('.field', { hasText: 'Product' }).getByRole('button').first().click();
+    await buy.getByPlaceholder('type or pick…').fill(product);
+    await buy.getByPlaceholder('type or pick…').press('Enter');
+    await expect(buy).toContainText(`New product: “${product}”`);
+    await buy.getByRole('spinbutton').first().fill('2');
+    await buy.getByPlaceholder('0.00').fill('6000');
+    await buy.getByRole('button', { name: 'Add stock', exact: true }).click();
+    await expect(buy).toHaveCount(0);
+
+    const productRow = page.locator('tr', { hasText: product }).first();
+    await expect(productRow).toContainText('6,000'); // average cost
+
+    // Bought: the bank is 12,000 lighter, and nothing has been earned or lost.
+    await expect.poll(() => readBalance(page)).toBe(before - 12000_00);
+    expect(await kpi(page, 'Earned to date')).toBe(earnedBefore);
+
+    for (let i = 0; i < 2; i++) {
+      await openTab(page, 'Hardware');
+      await productRow.getByRole('button', { name: `Sell ${product}` }).click();
+      const sell = page.getByRole('dialog', { name: 'Record a sale' });
+      await sell.getByPlaceholder('0.00').fill('10000');
+      await expect(sell.getByLabel('sale-preview')).toContainText('4,000 profit');
+      await sell.getByRole('button', { name: 'Record sale' }).click();
+      await expect(sell).toHaveCount(0);
+    }
+
+    await openTab(page, 'Hardware');
+    await expect(page.locator('tr', { hasText: product }).first()).toContainText('8,000');
+    await expect.poll(() => readBalance(page)).toBe(before + 8000_00);
+    expect(await kpi(page, 'Earned to date')).toBe(earnedBefore + 8000_00);
+
+    // Deleting a sale puts the printer back on the shelf at its cost.
+    await openTab(page, 'Hardware');
+    const sale = page.locator('tr', { hasText: product }).filter({ hasText: 'Sold' }).first();
+    await sale.getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByRole('dialog')).toContainText('go back on the shelf');
+    await confirmDelete(page);
+    await expect(page.locator('.kpi', { hasText: 'In stock' })).toContainText('1 unit');
+    await expect.poll(() => readBalance(page)).toBe(before - 2000_00);
   });
 
   test('the capital form needs a person and an amount', async ({ page }) => {

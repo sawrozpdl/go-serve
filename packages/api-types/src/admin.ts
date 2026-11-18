@@ -323,8 +323,19 @@ export type StatementResponse = {
   to: string;
   revenue_cents: number;
   expenses_cents: number;
+  /** Subscriptions − expenses + hardware profit, for the range. */
   net_cents: number;
   expenses_by_category: Record<string, number>;
+  /** Hardware trading in the range (0099): sales and the cost of the units
+   *  sold. Stock purchases are not here — buying stock is not a loss. */
+  hardware: {
+    revenue_cents: number;
+    cost_cents: number;
+    profit_cents: number;
+  };
+  /** All-time: stock still on the shelf, at cost. An asset, not cash — never
+   *  in cash_position.total_cents. */
+  stock_on_hand_cents: number;
   /** All-time, not range-bound: "how much is in the bank right now" is not a
    *  property of a date range. Cash held by people is reported separately — it
    *  is real money we own but cannot spend from an account. */
@@ -346,12 +357,101 @@ export type StatementResponse = {
     net_cents: number;
   };
   /** All-time figures for the balance bridge:
-   *  contributed − withdrawn + revenue − spent_from_funds − untracked = total. */
+   *  contributed − withdrawn + revenue + hardware_sales − spent_from_funds
+   *    − stock_spent_from_funds − untracked = total. */
   all_time: {
     revenue_cents: number;
     /** Expenses paid from bank, wallet or collected cash — not out-of-pocket. */
     spent_from_funds_cents: number;
+    /** Every hardware sale, whichever account it landed in. */
+    hardware_sales_cents: number;
+    /** Stock bought from bank, wallet or collected cash — not out-of-pocket. */
+    stock_spent_from_funds_cents: number;
   };
+};
+
+/* --- Hardware resale (0099) ---------------------------------------------- */
+
+/** A stocked model: what's on the shelf (all-time) and how it traded in the
+ *  selected range. */
+export type HardwareProduct = {
+  id: string;
+  name: string;
+  sku: string;
+  active: boolean;
+  on_hand: number;
+  /** Weighted-average cost of one unit on the shelf; 0 when none are. */
+  avg_cost_cents: number;
+  stock_value_cents: number;
+  sold_qty: number;
+  revenue_cents: number;
+  cost_cents: number;
+  profit_cents: number;
+};
+
+export type HardwareMovement = {
+  id: string;
+  kind: 'purchase' | 'sale';
+  product_id: string;
+  product_name: string;
+  qty: number;
+  /** Unit cost for a purchase, unit price for a sale. */
+  unit_cents: number;
+  total_cents: number;
+  /** Sales only. */
+  cost_cents?: number;
+  profit_cents?: number;
+  occurred_on: string;
+  /** paid_from for a purchase, received_into for a sale. */
+  account: PaidFrom | ReceivedInto;
+  person_name?: string;
+  tenant_id?: string;
+  cafe_name?: string;
+  vendor: string;
+  note: string;
+  /** Went through someone's collected cash — append-only, not deletable. */
+  cash_linked: boolean;
+};
+
+export type HardwareResponse = {
+  products: HardwareProduct[];
+  movements: HardwareMovement[];
+  totals: {
+    on_hand: number;
+    stock_value_cents: number;
+    sold_qty: number;
+    revenue_cents: number;
+    cost_cents: number;
+    profit_cents: number;
+  };
+  /** Stock bought in the range, at cost. */
+  purchased_cents: number;
+};
+
+/** Either an existing product, or a new one by name (matched ignoring case). */
+export type StockPurchaseInput = {
+  product_id?: string;
+  new_product_name?: string;
+  qty: number;
+  unit_cost_cents: number;
+  occurred_on: string;
+  vendor?: string;
+  note?: string;
+  paid_from: PaidFrom;
+  paid_by_person_id?: string | null;
+};
+
+export type HardwareSaleInput = {
+  product_id: string;
+  qty: number;
+  /** Zero is allowed: a unit given away is a sale at a loss of its cost. */
+  unit_price_cents: number;
+  occurred_on: string;
+  tenant_id?: string | null;
+  received_into: ReceivedInto;
+  /** Required when, and only when, received_into is 'cash'. */
+  collected_by_person_id?: string | null;
+  note?: string;
 };
 
 /* --- Partner capital (0087) ---------------------------------------------- */
@@ -371,10 +471,11 @@ export type CapitalPartner = {
 };
 
 /** A capital ledger line. 'expense' rows are out-of-pocket expenses, managed
- *  from the Expenses tab; only 'capital' rows can be deleted here. */
+ *  from the Expenses tab, and 'stock' rows hardware bought personally, managed
+ *  from the Hardware tab; only 'capital' rows can be deleted here. */
 export type CapitalEntry = {
   id: string;
-  source: 'capital' | 'expense';
+  source: 'capital' | 'expense' | 'stock';
   person_id: string;
   person_name: string;
   kind: CapitalKind | 'paid_personally';

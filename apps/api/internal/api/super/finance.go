@@ -74,6 +74,69 @@ func cashHolding(ctx context.Context, tx pgx.Tx, personID uuid.UUID) (int64, err
 	return held, err
 }
 
+// reqErr is a failure ready to send: status, machine code, human message.
+// Lets shared validation live outside one handler without each caller
+// re-deciding which status a given failure deserves.
+type reqErr struct {
+	status int
+	code   string
+	msg    string
+}
+
+func (e *reqErr) send(w http.ResponseWriter) { writeErr(w, e.status, e.code, e.msg) }
+
+func internalErr(err error) *reqErr {
+	return &reqErr{http.StatusInternalServerError, "internal_error", err.Error()}
+}
+
+// resolveFunding validates how a platform spend was paid for and, when it
+// drew on someone's collected cash, locks that person and checks they hold
+// enough. One rule for every kind of spend (expenses, stock purchases):
+//
+//	bank | wallet   — a company account; no person named
+//	person_cash     — cash a person collected for us; must not overdraw it
+//	out_of_pocket   — they paid personally; it becomes their capital
+//
+// Returns the payer's name for audit text (empty for the account kinds). Call
+// it BEFORE inserting anything, so an overdraw is a clean 409 rather than a
+// half-written row.
+func resolveFunding(ctx context.Context, tx pgx.Tx, paidFrom string, personID *uuid.UUID, amount int64) (string, *reqErr) {
+	if !paidFromKinds[paidFrom] {
+		return "", &reqErr{http.StatusBadRequest, "bad_request",
+			"paid_from must be bank, wallet, person_cash or out_of_pocket"}
+	}
+	personFunded := paidFrom == "person_cash" || paidFrom == "out_of_pocket"
+	if personFunded != (personID != nil) {
+		return "", &reqErr{http.StatusBadRequest, "bad_request",
+			"name the person only when they paid — from collected cash or their own pocket"}
+	}
+	if !personFunded {
+		return "", nil
+	}
+	lookup := personName
+	if paidFrom == "person_cash" {
+		lookup = lockPersonForCash
+	}
+	name, found, err := lookup(ctx, tx, *personID)
+	if err != nil {
+		return "", internalErr(err)
+	}
+	if !found {
+		return "", &reqErr{http.StatusBadRequest, "unknown_person", "no such person in the registry"}
+	}
+	if paidFrom == "person_cash" {
+		held, err := cashHolding(ctx, tx, *personID)
+		if err != nil {
+			return "", internalErr(err)
+		}
+		if amount > held {
+			return "", &reqErr{http.StatusConflict, "insufficient_holding",
+				name + " is only holding " + audit.Money(held)}
+		}
+	}
+	return name, nil
+}
+
 // --- cash custody --------------------------------------------------------
 
 // CashHolder is one person's custody position.
@@ -162,7 +225,8 @@ func loadCashLedger(ctx context.Context, tx pgx.Tx, personID uuid.UUID, limit in
 		JOIN platform_people pp ON pp.id = ce.person_id
 		LEFT JOIN platform_people cp ON cp.id = ce.counterparty_person_id
 		LEFT JOIN tenant_payments tp ON tp.id = ce.payment_id
-		LEFT JOIN tenants t ON t.id = tp.tenant_id
+		LEFT JOIN platform_hardware_sales hs ON hs.id = ce.hardware_sale_id
+		LEFT JOIN tenants t ON t.id = COALESCE(tp.tenant_id, hs.tenant_id)
 		WHERE ($1::uuid IS NULL OR ce.person_id = $1)
 		ORDER BY ce.occurred_at DESC
 		LIMIT $2
@@ -424,16 +488,6 @@ func CreateExpense(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "amount must be more than zero")
 		return
 	}
-	if !paidFromKinds[body.PaidFrom] {
-		writeErr(w, http.StatusBadRequest, "bad_request", "paid_from must be bank, wallet, person_cash or out_of_pocket")
-		return
-	}
-	personFunded := body.PaidFrom == "person_cash" || body.PaidFrom == "out_of_pocket"
-	if personFunded != (body.PaidByID != nil) {
-		writeErr(w, http.StatusBadRequest, "bad_request",
-			"name the person only when they paid — from collected cash or their own pocket")
-		return
-	}
 	day, valid := parseDateOnly(body.OccurredOn)
 	if !valid {
 		writeErr(w, http.StatusBadRequest, "bad_request", "occurred_on must be a YYYY-MM-DD date")
@@ -448,40 +502,10 @@ func CreateExpense(w http.ResponseWriter, r *http.Request) {
 
 	// Lock + check BEFORE inserting anything, so an overdraw is a clean 409
 	// rather than a half-written expense.
-	var payerName string
-	if body.PaidFrom == "out_of_pocket" {
-		name, found, err := personName(r.Context(), tx, *body.PaidByID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
-		if !found {
-			writeErr(w, http.StatusBadRequest, "unknown_person", "no such person in the registry")
-			return
-		}
-		payerName = name
-	}
-	if body.PaidFrom == "person_cash" {
-		name, found, err := lockPersonForCash(r.Context(), tx, *body.PaidByID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
-		if !found {
-			writeErr(w, http.StatusBadRequest, "unknown_person", "no such person in the registry")
-			return
-		}
-		payerName = name
-		held, err := cashHolding(r.Context(), tx, *body.PaidByID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
-		if body.AmountCents > held {
-			writeErr(w, http.StatusConflict, "insufficient_holding",
-				payerName+" is only holding "+audit.Money(held))
-			return
-		}
+	payerName, ferr := resolveFunding(r.Context(), tx, body.PaidFrom, body.PaidByID, body.AmountCents)
+	if ferr != nil {
+		ferr.send(w)
+		return
 	}
 
 	var id uuid.UUID
@@ -792,6 +816,19 @@ func GetStatement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Hardware trading in the range: revenue and the cost snapshotted on each
+	// sale. Purchases are NOT here — buying stock is not a loss; its cost is
+	// recognised when the unit sells.
+	var hwRevenue, hwCost int64
+	if err := tx.QueryRow(r.Context(), `
+		SELECT COALESCE(SUM(qty * unit_price_cents), 0)::bigint, COALESCE(SUM(cost_cents), 0)::bigint
+		FROM platform_hardware_sales
+		WHERE deleted_at IS NULL AND occurred_on >= $1::date AND occurred_on <= $2::date
+	`, from, to).Scan(&hwRevenue, &hwCost); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+
 	pos, err := companyPosition(r.Context(), tx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -799,10 +836,18 @@ func GetStatement(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"from": from, "to": to,
-		"revenue_cents":        revenue,
-		"expenses_cents":       expenses,
-		"net_cents":            revenue - expenses,
+		"revenue_cents":  revenue,
+		"expenses_cents": expenses,
+		// Subscriptions − expenses + hardware profit.
+		"net_cents":            revenue - expenses + hwRevenue - hwCost,
 		"expenses_by_category": byCategory,
+		"hardware": map[string]int64{
+			"revenue_cents": hwRevenue,
+			"cost_cents":    hwCost,
+			"profit_cents":  hwRevenue - hwCost,
+		},
+		// Stock on the shelf, at cost. An asset we own, but not money.
+		"stock_on_hand_cents": pos.StockOnHand,
 		"cash_position": map[string]int64{
 			"bank_cents":           pos.Bank,
 			"wallet_cents":         pos.Wallet,
@@ -820,12 +865,16 @@ func GetStatement(w http.ResponseWriter, r *http.Request) {
 			"net_cents":             pos.Contributed - pos.Withdrawn + pos.PaidPersonally,
 		},
 		// The bridge that explains the balance:
-		//   contributed − withdrawn + revenue − spent_from_funds − untracked_cash = total.
+		//   contributed − withdrawn + revenue + hardware_sales
+		//     − spent_from_funds − stock_spent_from_funds − untracked_cash = total.
 		// Out-of-pocket spending is left out of both sides — it adds to capital
-		// and to expenses by the same amount and never touches company money.
+		// and to expenses (or stock) by the same amount and never touches
+		// company money.
 		"all_time": map[string]int64{
-			"revenue_cents":          pos.Revenue,
-			"spent_from_funds_cents": pos.SpentFromFunds,
+			"revenue_cents":                pos.Revenue,
+			"spent_from_funds_cents":       pos.SpentFromFunds,
+			"hardware_sales_cents":         pos.HardwareSales,
+			"stock_spent_from_funds_cents": pos.StockSpentFromFunds,
 		},
 	})
 }
@@ -835,6 +884,10 @@ type position struct {
 	Bank, Wallet, HeldByPeople, UntrackedCash int64
 	Contributed, Withdrawn, PaidPersonally    int64
 	Revenue, SpentFromFunds                   int64
+	// Hardware (0099): what sales brought in, what stock cost us out of
+	// company money, and the remaining cost of what is still on the shelf.
+	// Stock is an asset, not cash, so it is never in the cash total.
+	HardwareSales, StockSpentFromFunds, StockOnHand int64
 }
 
 // companyPosition answers "how much do we have, and where". All-time, not
@@ -902,8 +955,45 @@ func companyPosition(ctx context.Context, tx pgx.Tx) (position, error) {
 		return p, err
 	}
 
-	p.Bank = intoBank + banked + inBank - outBank - spentBank
-	p.Wallet = intoWallet + inWallet - outWallet - spentWallet
+	// Hardware sales into an account land there; cash ones reach the
+	// collector's custody (already in HeldByPeople via 'collection' rows).
+	var hwBank, hwWallet, hwCash int64
+	if err := tx.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(qty * unit_price_cents) FILTER (WHERE received_into = 'bank'), 0)::bigint,
+			COALESCE(SUM(qty * unit_price_cents) FILTER (WHERE received_into = 'wallet'), 0)::bigint,
+			COALESCE(SUM(qty * unit_price_cents) FILTER (WHERE received_into = 'cash'), 0)::bigint
+		FROM platform_hardware_sales WHERE deleted_at IS NULL
+	`).Scan(&hwBank, &hwWallet, &hwCash); err != nil {
+		return p, err
+	}
+	p.HardwareSales = hwBank + hwWallet + hwCash
+
+	// Stock purchases are funded exactly like expenses: accounts pay directly,
+	// person_cash is already out of the holding ('expense' custody rows), and
+	// out_of_pocket is that person's capital.
+	var stockBank, stockWallet, stockCash, stockPersonal, soldCost int64
+	if err := tx.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(qty * unit_cost_cents) FILTER (WHERE paid_from = 'bank'), 0)::bigint,
+			COALESCE(SUM(qty * unit_cost_cents) FILTER (WHERE paid_from = 'wallet'), 0)::bigint,
+			COALESCE(SUM(qty * unit_cost_cents) FILTER (WHERE paid_from = 'person_cash'), 0)::bigint,
+			COALESCE(SUM(qty * unit_cost_cents) FILTER (WHERE paid_from = 'out_of_pocket'), 0)::bigint
+		FROM platform_stock_purchases WHERE deleted_at IS NULL
+	`).Scan(&stockBank, &stockWallet, &stockCash, &stockPersonal); err != nil {
+		return p, err
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(cost_cents), 0)::bigint FROM platform_hardware_sales WHERE deleted_at IS NULL
+	`).Scan(&soldCost); err != nil {
+		return p, err
+	}
+	p.StockSpentFromFunds = stockBank + stockWallet + stockCash
+	p.PaidPersonally += stockPersonal
+	p.StockOnHand = stockBank + stockWallet + stockCash + stockPersonal - soldCost
+
+	p.Bank = intoBank + banked + inBank - outBank - spentBank + hwBank - stockBank
+	p.Wallet = intoWallet + inWallet - outWallet - spentWallet + hwWallet - stockWallet
 	return p, nil
 }
 
@@ -923,7 +1013,8 @@ type CapitalPartner struct {
 
 // CapitalEntry is one line in the capital ledger. Source says which table it
 // came from: only 'capital' rows are deleted here; 'expense' rows (paid
-// personally) are managed from the Expenses tab.
+// personally) are managed from the Expenses tab, and 'stock' rows (hardware
+// bought personally, 0099) from the Hardware tab.
 type CapitalEntry struct {
 	ID           uuid.UUID `json:"id"`
 	Source       string    `json:"source"`
@@ -955,6 +1046,10 @@ func ListCapital(w http.ResponseWriter, r *http.Request) {
 			UNION ALL
 			SELECT paid_by_person_id, 0, 0, amount_cents
 			FROM platform_expenses
+			WHERE deleted_at IS NULL AND paid_from = 'out_of_pocket'
+			UNION ALL
+			SELECT paid_by_person_id, 0, 0, qty * unit_cost_cents
+			FROM platform_stock_purchases
 			WHERE deleted_at IS NULL AND paid_from = 'out_of_pocket'
 		)
 		SELECT pp.id, pp.name, pp.active,
@@ -1003,6 +1098,14 @@ func ListCapital(w http.ResponseWriter, r *http.Request) {
 		JOIN platform_people pp ON pp.id = e.paid_by_person_id
 		LEFT JOIN platform_expense_categories c ON c.id = e.category_id
 		WHERE e.deleted_at IS NULL AND e.paid_from = 'out_of_pocket'
+		UNION ALL
+		SELECT sp.id, 'stock', sp.paid_by_person_id, pp.name, 'paid_personally',
+		       sp.qty * sp.unit_cost_cents, to_char(sp.occurred_on, 'YYYY-MM-DD'), NULL,
+		       sp.qty || ' × ' || p.name, sp.vendor, sp.note, sp.occurred_on, sp.created_at
+		FROM platform_stock_purchases sp
+		JOIN platform_people pp ON pp.id = sp.paid_by_person_id
+		JOIN platform_products p ON p.id = sp.product_id
+		WHERE sp.deleted_at IS NULL AND sp.paid_from = 'out_of_pocket'
 		ORDER BY 12 DESC, 13 DESC
 		LIMIT 500
 	`)

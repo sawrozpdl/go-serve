@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Banknote, Receipt, Wallet, Scale, PiggyBank, Plus, Landmark, ArrowLeftRight, Trash2 } from 'lucide-react';
+import { Banknote, Receipt, Wallet, Scale, PiggyBank, Plus, Landmark, ArrowLeftRight, Trash2, Printer } from 'lucide-react';
 
 import {
   useAdminRevenue,
@@ -19,10 +19,15 @@ import {
   type CapitalAccount,
   type CapitalKind,
   type CashHolder,
-  type PaidFrom,
   type FinanceRange,
 } from '@/lib/api';
-import { CASH_KIND_LABEL, CASH_KIND_SIGN, type CapitalEntry, type PlatformExpense } from '@cafe-mgmt/api-types';
+import {
+  CASH_KIND_LABEL,
+  CASH_KIND_SIGN,
+  type CapitalEntry,
+  type PlatformExpense,
+  type StatementResponse,
+} from '@cafe-mgmt/api-types';
 import { PageShell } from '@/components/PageShell';
 import { QueryState } from '@/components/QueryState';
 import { Tabs, type TabItem } from '@/components/Tabs';
@@ -31,12 +36,16 @@ import { DatePicker } from '@/components/DatePicker';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { formatNPR } from '@/components/Money';
 import { fmtDay, fmtDayLong, fmtRelative, todayIso, addDaysIso } from '@/lib/dates';
+import { FundingFields } from './money/FundingFields';
+import { DEFAULT_FUNDING, isPersonFunded, useFundingCheck, type Funding } from './money/funding';
+import { HardwareTab } from './money/HardwareTab';
 
-type MoneyTab = 'revenue' | 'expenses' | 'cash' | 'capital' | 'balance';
+type MoneyTab = 'revenue' | 'expenses' | 'hardware' | 'cash' | 'capital' | 'balance';
 
 const TABS: TabItem<MoneyTab>[] = [
   { key: 'revenue', label: 'Revenue', icon: <Banknote size={12} strokeWidth={1.6} /> },
   { key: 'expenses', label: 'Expenses', icon: <Receipt size={12} strokeWidth={1.6} /> },
+  { key: 'hardware', label: 'Hardware', icon: <Printer size={12} strokeWidth={1.6} /> },
   { key: 'cash', label: 'Cash', icon: <Wallet size={12} strokeWidth={1.6} /> },
   { key: 'capital', label: 'Capital', icon: <PiggyBank size={12} strokeWidth={1.6} /> },
   { key: 'balance', label: 'Balance', icon: <Scale size={12} strokeWidth={1.6} /> },
@@ -70,6 +79,7 @@ export function SuperMoneyPage() {
     >
       {tab === 'revenue' && <RevenueTab range={range} />}
       {tab === 'expenses' && <ExpensesTab range={range} />}
+      {tab === 'hardware' && <HardwareTab range={range} />}
       {tab === 'cash' && <CashTab />}
       {tab === 'capital' && <CapitalTab />}
       {tab === 'balance' && <BalanceTab range={range} />}
@@ -163,13 +173,6 @@ function BreakdownKpi({ label, data }: { label: string; data: Record<string, num
 
 /* --- Expenses ----------------------------------------------------------- */
 
-const PAID_FROM_LABEL: Record<PaidFrom, string> = {
-  bank: 'Bank',
-  wallet: 'Wallet',
-  person_cash: 'Collected cash',
-  out_of_pocket: 'Paid personally',
-};
-
 function ExpensesTab({ range }: { range: FinanceRange }) {
   const q = useAdminPlatformExpenses(range);
   const del = useAdminDeletePlatformExpense();
@@ -224,7 +227,7 @@ function ExpensesTab({ range }: { range: FinanceRange }) {
         isEmpty={rows.length === 0}
         errorTitle="Could not load expenses"
         emptyTitle="Nothing recorded in this range"
-        emptyHint="Hosting, travel, hardware — anything the platform itself spends."
+        emptyHint="Hosting, travel, tools — anything the platform itself spends. Printers we resell go under Hardware."
       >
         <div className="table-scroll">
           <table className="t">
@@ -277,23 +280,14 @@ function ExpensesTab({ range }: { range: FinanceRange }) {
 function ExpenseModal({ onClose }: { onClose: () => void }) {
   const create = useAdminCreatePlatformExpense();
   const cats = useAdminExpenseCategories();
-  const cash = useAdminCash();
-  const people = useAdminPeople();
   const [form, setForm] = useState({
     amount: '', category_id: '', occurred_on: todayIso(), vendor: '', note: '',
-    paid_from: 'bank' as PaidFrom, paid_by_person_id: '',
   });
+  const [funding, setFunding] = useState<Funding>(DEFAULT_FUNDING);
 
   const cents = Math.round((parseFloat(form.amount) || 0) * 100);
-  const holder = cash.data?.holders.find((h) => h.person_id === form.paid_by_person_id);
-  const overdrawn = form.paid_from === 'person_cash' && !!holder && cents > holder.held_cents;
-  const personFunded = form.paid_from === 'person_cash' || form.paid_from === 'out_of_pocket';
-  const payer = people.data?.people.find((p) => p.id === form.paid_by_person_id);
-  const canSave =
-    cents > 0 &&
-    !create.isPending &&
-    !overdrawn &&
-    (!personFunded || !!form.paid_by_person_id);
+  const fundingCheck = useFundingCheck(funding, cents);
+  const canSave = cents > 0 && !create.isPending && fundingCheck.ok;
 
   const submit = async () => {
     await create.mutateAsync({
@@ -302,8 +296,8 @@ function ExpenseModal({ onClose }: { onClose: () => void }) {
       occurred_on: form.occurred_on,
       vendor: form.vendor.trim(),
       note: form.note.trim(),
-      paid_from: form.paid_from,
-      paid_by_person_id: personFunded ? form.paid_by_person_id : null,
+      paid_from: funding.paid_from,
+      paid_by_person_id: isPersonFunded(funding) ? funding.paid_by_person_id : null,
     });
     onClose();
   };
@@ -336,76 +330,7 @@ function ExpenseModal({ onClose }: { onClose: () => void }) {
         <input value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} placeholder="who we paid" />
       </div>
 
-      <div className="field">
-        <label>Paid from</label>
-        <div className="seg" role="radiogroup" aria-label="Paid from">
-          {(['bank', 'wallet', 'person_cash', 'out_of_pocket'] as PaidFrom[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              role="radio"
-              aria-checked={form.paid_from === p}
-              className={`seg-btn ${form.paid_from === p ? 'on' : ''}`}
-              // The two person-funded kinds pick from different lists, so a
-              // carried-over choice could be someone with no cash to spend.
-              onClick={() => setForm({ ...form, paid_from: p, paid_by_person_id: '' })}
-            >
-              {PAID_FROM_LABEL[p]}
-            </button>
-          ))}
-        </div>
-        {form.paid_from === 'person_cash' && (
-          <div className="field-hint">
-            Draws down what that person is holding — the money is already ours, this records it leaving.
-          </div>
-        )}
-      </div>
-
-      {form.paid_from === 'out_of_pocket' && (
-        <div className="field">
-          <label>Who paid</label>
-          <select
-            value={form.paid_by_person_id}
-            onChange={(e) => setForm({ ...form, paid_by_person_id: e.target.value })}
-          >
-            <option value="">Pick someone</option>
-            {(people.data?.people ?? []).map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <div className="field-hint">
-            {payer
-              ? `Counts as ${payer.name}’s investment — nothing is owed back.`
-              : 'Counts as their investment — nothing is owed back.'}
-          </div>
-        </div>
-      )}
-
-      {form.paid_from === 'person_cash' && (
-        <div className="field">
-          <label>Whose cash</label>
-          <select
-            value={form.paid_by_person_id}
-            onChange={(e) => setForm({ ...form, paid_by_person_id: e.target.value })}
-          >
-            <option value="">Pick someone</option>
-            {(cash.data?.holders ?? [])
-              .filter((h) => h.held_cents > 0)
-              .map((h) => (
-                <option key={h.person_id} value={h.person_id}>
-                  {h.name} — holding {formatNPR(h.held_cents)}
-                </option>
-              ))}
-          </select>
-          {holder && (
-            <div className={`field-hint${overdrawn ? ' field-error' : ''}`}>
-              {overdrawn
-                ? `${holder.name} is only holding ${formatNPR(holder.held_cents)}.`
-                : `${formatNPR(holder.held_cents)} → ${formatNPR(holder.held_cents - cents)} after this.`}
-            </div>
-          )}
-        </div>
-      )}
+      <FundingFields value={funding} onChange={setFunding} cents={cents} />
 
       <div className="field">
         <input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="note (optional)" />
@@ -498,7 +423,9 @@ function CashTab() {
                         {CASH_KIND_SIGN[e.kind] > 0 ? '+' : '−'}{formatNPR(e.amount_cents)}
                       </td>
                       <td className="muted">
-                        {e.cafe_name ?? e.counterparty_name ?? e.reference_no ?? e.notes ?? '—'}
+                        {/* `||`, not `??`: reference_no and notes are '' when unset, and a
+                            `??` chain stopped at the empty reference so notes never showed. */}
+                        {e.cafe_name || e.counterparty_name || e.reference_no || e.notes || '—'}
                       </td>
                     </tr>
                   ))}
@@ -721,9 +648,9 @@ function CapitalTab() {
               <tbody>
                 {entries.map((e) => {
                   const out = e.kind === 'withdrawal';
-                  const detail = e.source === 'expense'
-                    ? [e.category_name, e.vendor].filter(Boolean).join(' · ')
-                    : e.account === 'wallet' ? 'Wallet' : 'Bank';
+                  const detail = e.source === 'capital'
+                    ? e.account === 'wallet' ? 'Wallet' : 'Bank'
+                    : [e.category_name, e.vendor].filter(Boolean).join(' · ');
                   return (
                     <tr key={`${e.source}-${e.id}`}>
                       <td>{e.occurred_on}</td>
@@ -740,6 +667,8 @@ function CapitalTab() {
                           <button className="btn icon" title="Delete" onClick={() => void onDelete(e)}>
                             <Trash2 size={14} strokeWidth={1.7} />
                           </button>
+                        ) : e.source === 'stock' ? (
+                          <span className="muted" title="Delete it from the Hardware tab">stock</span>
                         ) : (
                           <span className="muted" title="Delete it from the Expenses tab">expense</span>
                         )}
@@ -801,7 +730,7 @@ function CapitalModal({ onClose }: { onClose: () => void }) {
               type="button"
               role="radio"
               aria-checked={form.kind === k}
-              className={`seg-btn ${form.kind === k ? 'on' : ''}`}
+              className={`seg-btn ${form.kind === k ? 'active' : ''}`}
               onClick={() => setForm({ ...form, kind: k })}
             >
               {k === 'contribution' ? 'Put in' : 'Take out'}
@@ -844,7 +773,7 @@ function CapitalModal({ onClose }: { onClose: () => void }) {
               type="button"
               role="radio"
               aria-checked={form.account === a}
-              className={`seg-btn ${form.account === a ? 'on' : ''}`}
+              className={`seg-btn ${form.account === a ? 'active' : ''}`}
               onClick={() => setForm({ ...form, account: a })}
             >
               {a === 'bank' ? 'Bank' : 'Wallet'}
@@ -913,6 +842,12 @@ function BalanceTab({ range }: { range: FinanceRange }) {
                 <dt className="statement-net">Total</dt>
                 <dd className="num statement-net">{formatNPR(s.cash_position.total_cents)}</dd>
               </dl>
+              {s.stock_on_hand_cents > 0 && (
+                <p className="hint">
+                  Plus {formatNPR(s.stock_on_hand_cents)} of hardware in stock, at cost — ours, but
+                  not money until it sells.
+                </p>
+              )}
               {s.cash_position.held_by_people_cents > 0 && (
                 <p className="hint">
                   Real money we own but can’t spend from an account. Kept separate on purpose —
@@ -932,8 +867,17 @@ function BalanceTab({ range }: { range: FinanceRange }) {
                   <><dt>Taken out</dt><dd className="num">−{formatNPR(s.capital.withdrawn_cents)}</dd></>
                 )}
                 <dt>Revenue</dt><dd className="num">{formatNPR(s.all_time.revenue_cents)}</dd>
+                {s.all_time.hardware_sales_cents > 0 && (
+                  <><dt>Hardware sales</dt><dd className="num">{formatNPR(s.all_time.hardware_sales_cents)}</dd></>
+                )}
                 <dt>Spent from company funds</dt>
                 <dd className="num">−{formatNPR(s.all_time.spent_from_funds_cents)}</dd>
+                {s.all_time.stock_spent_from_funds_cents > 0 && (
+                  <>
+                    <dt>Hardware stock bought</dt>
+                    <dd className="num">−{formatNPR(s.all_time.stock_spent_from_funds_cents)}</dd>
+                  </>
+                )}
                 {s.cash_position.untracked_cash_cents > 0 && (
                   <>
                     <dt>Cash with no recorded holder</dt>
@@ -946,7 +890,7 @@ function BalanceTab({ range }: { range: FinanceRange }) {
               {s.capital.paid_personally_cents > 0 && (
                 <p className="hint">
                   Plus {formatNPR(s.capital.paid_personally_cents)} partners paid for personally —
-                  counted in their capital and in expenses, so it never touched the balance.
+                  counted in their capital and in expenses or stock, so it never touched the balance.
                 </p>
               )}
               {s.cash_position.untracked_cash_cents > 0 && (
@@ -965,6 +909,12 @@ function BalanceTab({ range }: { range: FinanceRange }) {
               <dl className="super-dl statement-dl">
                 <dt>Revenue</dt><dd className="num">{formatNPR(s.revenue_cents)}</dd>
                 <dt>Expenses</dt><dd className="num">−{formatNPR(s.expenses_cents)}</dd>
+                {(s.hardware.revenue_cents > 0 || s.hardware.cost_cents > 0) && (
+                  <>
+                    <dt>Hardware sales</dt><dd className="num">{formatNPR(s.hardware.revenue_cents)}</dd>
+                    <dt>Cost of hardware sold</dt><dd className="num">−{formatNPR(s.hardware.cost_cents)}</dd>
+                  </>
+                )}
                 <dt className="statement-net">Net</dt>
                 <dd className={`num statement-net ${s.net_cents < 0 ? 'cash-out' : 'cash-in'}`}>
                   {formatNPR(s.net_cents)}
@@ -994,7 +944,16 @@ function BalanceTab({ range }: { range: FinanceRange }) {
 }
 
 /** All-time revenue minus all-time spending, out-of-pocket included — what the
- *  business has made or lost, independent of how it was funded. */
-function earned(s: { all_time: { revenue_cents: number; spent_from_funds_cents: number }; capital: { paid_personally_cents: number } }) {
-  return s.all_time.revenue_cents - s.all_time.spent_from_funds_cents - s.capital.paid_personally_cents;
+ *  business has made or lost, independent of how it was funded. Hardware still
+ *  on the shelf is added back: buying it swapped money for stock we still own,
+ *  so only the cost of units actually sold counts against what we earned. */
+function earned(s: StatementResponse) {
+  return (
+    s.all_time.revenue_cents +
+    s.all_time.hardware_sales_cents -
+    s.all_time.spent_from_funds_cents -
+    s.all_time.stock_spent_from_funds_cents -
+    s.capital.paid_personally_cents +
+    s.stock_on_hand_cents
+  );
 }
