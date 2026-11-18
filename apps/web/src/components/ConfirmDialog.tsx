@@ -22,7 +22,9 @@ import { Modal } from './Modal';
 
 export type ConfirmOptions = {
   title: string;
-  message?: ReactNode;
+  /** What will happen. Required: a confirm that only repeats its title gives
+   *  the user nothing to decide on (and rendered as a lone warning icon). */
+  message: ReactNode;
   /** Confirm-button label. Defaults to "Delete" when danger, else "Confirm". */
   confirmLabel?: string;
   /** Cancel-button label. Default "Cancel". */
@@ -103,14 +105,18 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       >
         {opts && (
           <div className="confirm-body">
-            <div className="confirm-row">
-              {opts.danger && (
-                <div className="confirm-icon" aria-hidden="true">
-                  <AlertTriangle size={20} strokeWidth={1.75} />
-                </div>
-              )}
-              {opts.message && <div className="confirm-msg">{opts.message}</div>}
-            </div>
+            {/* The icon sits beside the message; on its own it is an empty,
+                alarming row, so the whole row needs a message to render. */}
+            {opts.message != null && opts.message !== '' && (
+              <div className="confirm-row">
+                {opts.danger && (
+                  <div className="confirm-icon" aria-hidden="true">
+                    <AlertTriangle size={20} strokeWidth={1.75} />
+                  </div>
+                )}
+                <div className="confirm-msg">{opts.message}</div>
+              </div>
+            )}
             <div className="modal-actions">
               <button
                 type="button"

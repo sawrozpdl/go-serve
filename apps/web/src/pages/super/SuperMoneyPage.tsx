@@ -22,7 +22,7 @@ import {
   type PaidFrom,
   type FinanceRange,
 } from '@/lib/api';
-import { CASH_KIND_LABEL, CASH_KIND_SIGN } from '@cafe-mgmt/api-types';
+import { CASH_KIND_LABEL, CASH_KIND_SIGN, type CapitalEntry, type PlatformExpense } from '@cafe-mgmt/api-types';
 import { PageShell } from '@/components/PageShell';
 import { QueryState } from '@/components/QueryState';
 import { Tabs, type TabItem } from '@/components/Tabs';
@@ -177,8 +177,8 @@ function ExpensesTab({ range }: { range: FinanceRange }) {
   const [adding, setAdding] = useState(false);
   const rows = q.data?.expenses ?? [];
 
-  const onDelete = async (id: string, fromCash: boolean) => {
-    if (fromCash) {
+  const onDelete = async (e: PlatformExpense) => {
+    if (e.paid_from === 'person_cash') {
       // The server refuses this too; saying so up front avoids a pointless
       // round-trip and explains the reasoning.
       await confirm({
@@ -188,8 +188,19 @@ function ExpensesTab({ range }: { range: FinanceRange }) {
       });
       return;
     }
-    if (await confirm({ title: 'Delete this expense?', danger: true, confirmLabel: 'Delete' })) {
-      del.mutate(id);
+    const what = [e.category_name, e.vendor].filter(Boolean).join(' · ') || 'uncategorised spending';
+    if (await confirm({
+      title: 'Delete this expense?',
+      message: (
+        <>
+          <strong>{formatNPR(e.amount_cents)}</strong> — {what}, on {fmtDay(`${e.occurred_on}T00:00:00`)}.
+          {'\n'}It comes off the books and the company balance is recalculated. This can’t be undone.
+        </>
+      ),
+      danger: true,
+      confirmLabel: 'Delete',
+    })) {
+      del.mutate(e.id);
     }
   };
 
@@ -246,7 +257,7 @@ function ExpensesTab({ range }: { range: FinanceRange }) {
                     <button
                       className="btn icon"
                       title="Delete"
-                      onClick={() => void onDelete(e.id, e.paid_from === 'person_cash')}
+                      onClick={() => void onDelete(e)}
                     >
                       <Trash2 size={14} strokeWidth={1.7} />
                     </button>
@@ -636,9 +647,20 @@ function CapitalTab() {
   const entries = q.data?.entries ?? [];
   const total = q.data?.total_net_cents ?? 0;
 
-  const onDelete = async (id: string) => {
-    if (await confirm({ title: 'Delete this entry?', danger: true, confirmLabel: 'Delete' })) {
-      del.mutate(id);
+  const onDelete = async (e: CapitalEntry) => {
+    const verb = e.kind === 'withdrawal' ? 'taken out by' : 'put in by';
+    if (await confirm({
+      title: 'Delete this capital entry?',
+      message: (
+        <>
+          <strong>{formatNPR(e.amount_cents)}</strong> {verb} {e.person_name}, on {fmtDay(`${e.occurred_on}T00:00:00`)}.
+          {'\n'}Their capital and the company balance are recalculated. This can’t be undone.
+        </>
+      ),
+      danger: true,
+      confirmLabel: 'Delete',
+    })) {
+      del.mutate(e.id);
     }
   };
 
@@ -715,7 +737,7 @@ function CapitalTab() {
                       </td>
                       <td className="super-row-actions">
                         {e.source === 'capital' ? (
-                          <button className="btn icon" title="Delete" onClick={() => void onDelete(e.id)}>
+                          <button className="btn icon" title="Delete" onClick={() => void onDelete(e)}>
                             <Trash2 size={14} strokeWidth={1.7} />
                           </button>
                         ) : (

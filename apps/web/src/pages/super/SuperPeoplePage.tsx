@@ -331,6 +331,7 @@ function ConsoleAccessRow({ person }: { person: PlatformPerson }) {
     if (!person.user_id) return;
     if (await confirm({
       title: `Revoke console access from ${person.name}?`,
+      message: 'They lose access to this console immediately. They stay in the people registry, and access can be granted again later.',
       danger: true,
       confirmLabel: 'Revoke',
     })) {

@@ -207,7 +207,12 @@ function NotesPanel({ id }: { id: string }) {
   };
 
   const onDelete = async (noteId: string) => {
-    if (await confirm({ title: 'Delete this note?', danger: true, confirmLabel: 'Delete' })) {
+    if (await confirm({
+      title: 'Delete this note?',
+      message: 'It is removed from this café’s relationship history for everyone on the console. This can’t be undone.',
+      danger: true,
+      confirmLabel: 'Delete',
+    })) {
       del.mutate(noteId);
     }
   };

@@ -32,7 +32,12 @@ export function SuperAdminsPage() {
   };
 
   const onRemove = async (userId: string, who: string) => {
-    if (await confirm({ title: `Revoke super-admin from ${who}?`, danger: true, confirmLabel: 'Revoke' })) {
+    if (await confirm({
+      title: `Revoke super-admin from ${who}?`,
+      message: 'They lose access to this console immediately. Their own café memberships are not affected, and access can be granted again later.',
+      danger: true,
+      confirmLabel: 'Revoke',
+    })) {
       remove.mutate(userId);
     }
   };
