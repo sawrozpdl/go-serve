@@ -36,7 +36,7 @@ import {
 } from '@/lib/api';
 import { useTour, useOnceNudge } from '@/guide/tour/TourProvider';
 import { todayIso, addDaysIso } from '@/lib/dates';
-import { chartPeriodLabel, dailyAverage, isoDayInTz } from '@/lib/dailyAverage';
+import { chartPeriodLabel, dailyAverageCaption, isoDayInTz } from '@/lib/dailyChart';
 import { usePermissions } from '@/lib/permissions';
 import { DatePicker } from '@/components/DatePicker';
 import { Modal } from '@/components/Modal';
@@ -442,22 +442,16 @@ function OverviewTab({ range, custom }: { range: DashboardRange; custom?: Dashbo
   // first six hours of every morning.
   const tz = dash.data?.timezone;
   const todayKey = useMemo(() => isoDayInTz(new Date(), tz) || todayIso(), [tz]);
-  // Average daily sales over the COMPLETED days THE CHART DRAWS. The span is
-  // `daily_from`/`daily_to` — the trailing week for a single-date filter, exactly
-  // the range otherwise — which is what `daily` actually contains and what
-  // `maxBar` below is scaled against. Clamping this to the narrower KPI window
-  // instead left `range=today` with no completed day at all and printed today's
-  // half-day takings as if it were an average. See lib/dailyAverage.ts.
-  const avg = useMemo(
-    () =>
-      dailyAverage(daily, {
-        from: dash.data?.daily_from ?? dash.data?.from,
-        to: dash.data?.daily_to ?? dash.data?.to,
-        timezone: tz,
-        today: todayKey,
-      }),
-    [daily, dash.data?.daily_from, dash.data?.daily_to, dash.data?.from, dash.data?.to, tz, todayKey],
-  );
+  // Average daily sales over every bar the chart draws — month to date for a
+  // single date, exactly the range otherwise, today included (GitHub #32). The
+  // API computes it from the same series as `daily`, so the figure and the
+  // dashed line (scaled against `maxBar` from that series) always agree. See
+  // lib/dailyChart.ts.
+  const avg = {
+    avgCents: dash.data?.daily_avg_cents ?? 0,
+    days: dash.data?.daily_days ?? daily.length,
+    caption: dailyAverageCaption(dash.data?.daily_days ?? daily.length),
+  };
   // The span on screen, named from the bars themselves — not from the filter,
   // which for a single date is narrower than what the chart draws.
   const chartPeriod = chartPeriodLabel(daily[0]?.day, daily[daily.length - 1]?.day);

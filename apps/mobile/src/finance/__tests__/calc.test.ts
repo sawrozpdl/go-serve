@@ -7,6 +7,7 @@ import {
   varianceNeedsNote,
   paymentMixPercents,
   barGeometry,
+  chartPeriodLabel,
   findVarianceMatch,
   latestClose,
   isLinkedDrop,
@@ -93,6 +94,39 @@ describe('barGeometry', () => {
   it('accounts for gaps in bar width', () => {
     const [b0] = barGeometry(pts([1, 1]), 100, 20, 10);
     expect(b0.width).toBe(45); // (100 - 10) / 2
+  });
+
+  it('caps a lone bar and centres it rather than filling the panel', () => {
+    // Month to date on the 1st is one bar (#32).
+    const [b] = barGeometry(pts([500]), 300, 40, 4, 28);
+    expect(b.width).toBe(28);
+    expect(b.x).toBe(136); // (300 - 28) / 2
+  });
+
+  it('leaves a full month uncapped and flush left', () => {
+    const bars = barGeometry(pts(Array(30).fill(1)), 300, 40, 2, 28);
+    expect(bars[0].x).toBe(0);
+    expect(bars[0].width).toBeLessThan(28);
+  });
+});
+
+describe('chartPeriodLabel', () => {
+  it('names the span the bars cover, like web', () => {
+    expect(chartPeriodLabel('2026-09-01', '2026-09-27')).toBe('Sep 1 – Sep 27');
+    expect(chartPeriodLabel('2026-08-28', '2026-09-03')).toBe('Aug 28 – Sep 3');
+  });
+
+  it('is one date for a single bar', () => {
+    expect(chartPeriodLabel('2026-10-01', '2026-10-01')).toBe('Oct 1');
+  });
+
+  it('adds years across New Year', () => {
+    expect(chartPeriodLabel('2026-12-29', '2027-01-04')).toBe('Dec 29, 2026 – Jan 4, 2027');
+  });
+
+  it('is empty without valid keys', () => {
+    expect(chartPeriodLabel(undefined, undefined)).toBe('');
+    expect(chartPeriodLabel('2026-13-01', '2026-13-02')).toBe('');
   });
 });
 

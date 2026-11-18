@@ -123,12 +123,12 @@ export function rangeWindow(range: DashboardRange, today = localDay(new Date(), 
 }
 
 /** The chart's span, mirroring the API (reports.go): a single date is charted
- *  over the trailing week — it and the six days before — and a from–to range exactly.
- *  The KPI window is unchanged; daily_from/daily_to exist precisely so the chart
- *  can be labelled with its own, wider span instead of silently out-summing the
- *  Sales figure beside it. */
+ *  month to date — the 1st of its month through it — and a from–to range
+ *  exactly. The KPI window is unchanged; daily_from/daily_to exist precisely so
+ *  the chart can be labelled with its own, wider span instead of silently
+ *  out-summing the Sales figure beside it. */
 function chartWindow(from: string, to: string): [string, string] {
-  return from === to ? [shiftDay(to, -6), to] : [from, to];
+  return from === to ? [`${to.slice(0, 7)}-01`, to] : [from, to];
 }
 
 export function dashboard(range: DashboardRange): ReportsDashboard {
@@ -200,6 +200,11 @@ export function dashboard(range: DashboardRange): ReportsDashboard {
     sales_cents: salesByDay.get(day) ?? 0,
   }));
 
+  // Mirrors reports.go dailyAverage: every bar drawn, today included, half up.
+  // The chart window always holds at least its own `to` day, so never empty.
+  const dailySum = daily.reduce((sum, p) => sum + p.sales_cents, 0);
+  const dailyAvg = Math.round(dailySum / daily.length);
+
   const expenses = windowDays.reduce((sum, d) => sum + (w.expensesByDay[d] ?? 0), 0);
   const ranked = [...perItem.values()].sort((a, b) => b.revenue_cents - a.revenue_cents);
 
@@ -225,6 +230,8 @@ export function dashboard(range: DashboardRange): ReportsDashboard {
     daily_from: chartDays[0],
     daily_to: chartDays[chartDays.length - 1],
     daily_padded: chartDays.length > windowDays.length,
+    daily_avg_cents: dailyAvg,
+    daily_days: daily.length,
     top_sellers: ranked.slice(0, 5),
     slow_movers: ranked.slice(-5).reverse(),
     payment_mix: mix,

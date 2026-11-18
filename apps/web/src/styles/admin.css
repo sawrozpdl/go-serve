@@ -3770,7 +3770,7 @@ table.t tbody tr.row-warn td:first-child { box-shadow: inset 3px 0 0 var(--amber
 }
 
 /* Daily sales — title + the span the chart draws (which, for a single-date
- * filter, is the trailing week rather than the one day picked, so it is named). */
+ * filter, is the month so far rather than the one day picked, so it is named). */
 .daily-head-left {
   display: flex;
   align-items: baseline;

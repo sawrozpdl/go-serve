@@ -428,11 +428,10 @@ func TestApplyDiscount_CannotExceedTheBill(t *testing.T) {
 // The daily series declares its own window
 // =========================================================================
 
-// The chart's span follows one rule: a single date is charted over the trailing
-// week (it and the six days before it), a from–to range is charted exactly. The
-// response declares that span as daily_from/daily_to so the FE can label the
-// chart and average over the bars it draws. It replaced month-to-date, which on
-// the 1st of a month drew one bar across the whole panel.
+// The chart's span follows one rule (GitHub #32): a single date is charted month
+// to date (the 1st of its month through it), a from–to range is charted exactly.
+// The response declares that span as daily_from/daily_to so the FE can label the
+// chart, and daily_avg_cents averages exactly the bars it draws.
 func TestDashboard_DailySeriesReportsItsWindow(t *testing.T) {
 	fx := newTenant(t)
 	loc, err := time.LoadLocation("Asia/Kathmandu")
@@ -478,26 +477,41 @@ func TestDashboard_DailySeriesReportsItsWindow(t *testing.T) {
 	today := now.Format("2006-01-02")
 	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
 
-	// Single date → the trailing week, ending on it. Seven bars even on the 1st
-	// of a month, which is where month-to-date collapsed to a single slab.
+	// Single date → month to date: the 1st of its month through it (#32).
 	d := get("range=today")
-	span("today", d, now.AddDate(0, 0, -6).Format("2006-01-02"), today)
-	if !d.DailyPadded {
-		t.Fatal("today: a week-long chart is wider than the KPI day")
+	span("today", d, firstOf(today), today)
+	if now.Day() != 1 && !d.DailyPadded {
+		t.Fatal("today: a month-to-date chart is wider than the KPI day")
 	}
-	span("yesterday", get("range=yesterday"), now.AddDate(0, 0, -7).Format("2006-01-02"), yesterday)
-	d = get("range=custom&from=2026-08-10&to=2026-08-10")
-	span("custom single day", d, "2026-08-04", "2026-08-10")
+	span("yesterday", get("range=yesterday"), firstOf(yesterday), yesterday)
+	// Explicit dates pin the day-of-month branches instead of leaving them to
+	// whatever day the suite happens to run on.
+	d = get("range=custom&from=2026-08-15&to=2026-08-15")
+	span("custom mid-month day", d, "2026-08-01", "2026-08-15")
 	if !d.DailyPadded {
-		t.Fatal("custom single day: a week-long chart is wider than the KPI day")
+		t.Fatal("custom mid-month day: the chart is wider than the KPI day")
 	}
-	// Across a month boundary the week reaches back into the previous month.
-	span("custom on the 1st", get("range=custom&from=2026-10-01&to=2026-10-01"), "2026-09-25", "2026-10-01")
+	// On the 1st the month so far is that one day: a single bar, not padded.
+	d = get("range=custom&from=2026-10-01&to=2026-10-01")
+	span("custom on the 1st", d, "2026-10-01", "2026-10-01")
+	if d.DailyPadded {
+		t.Fatal("custom on the 1st: the chart is exactly the KPI day")
+	}
+	// The last day of a month must not roll into the next one.
+	span("custom on the 31st", get("range=custom&from=2026-08-31&to=2026-08-31"), "2026-08-01", "2026-08-31")
 
-	// "This month" on the 1st IS a single date, so it gets the week too rather
-	// than the one-bar slab.
-	if now.Day() == 1 {
-		span("mtd on the 1st", get("range=mtd"), now.AddDate(0, 0, -6).Format("2006-01-02"), today)
+	// The average describes exactly the bars drawn: every bucket, zero days
+	// and the unfinished today included.
+	for _, q := range []string{"range=today", "range=7d", "range=custom&from=2026-08-15&to=2026-08-15"} {
+		d := get(q)
+		var sum int64
+		for _, p := range d.Daily {
+			sum += p.SalesCents
+		}
+		n := int64(len(d.Daily))
+		if d.DailyDays != len(d.Daily) || d.DailyAvgCents != (sum+n/2)/n {
+			t.Fatalf("%s: avg %d over %d days, want %d over %d", q, d.DailyAvgCents, d.DailyDays, (sum+n/2)/n, n)
+		}
 	}
 
 	// From–to → exactly the range, never padded.

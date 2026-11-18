@@ -76,13 +76,19 @@ export type ReportsDashboard = {
   timezone: string;
   kpis: DashboardKPIs;
   daily: DailyPoint[];
-  /** The window `daily` actually covers. Short presets pad back to ~14 days so
-   *  the chart has bars, so this can be wider than [from, to) — the KPI window.
-   *  Label the chart with it rather than letting the bars silently out-sum the
-   *  Sales figure beside them, and take any "avg/day" over this span. */
+  /** The window `daily` actually covers. A single date is charted month to
+   *  date (the 1st through it), so this can be wider than [from, to) — the KPI
+   *  window; a from–to range is charted exactly. Label the chart with it rather
+   *  than letting the bars silently out-sum the Sales figure beside them. */
   daily_from?: string;
   daily_to?: string;
   daily_padded?: boolean;
+  /** "avg/day": the mean of every point in `daily` (zero days and today
+   *  included), rounded to the paisa. Read this rather than re-deriving it, so
+   *  every surface shows the same figure. Optional for an older API. */
+  daily_avg_cents?: number;
+  /** How many days `daily_avg_cents` covers — always `daily.length`. */
+  daily_days?: number;
   top_sellers: TopItemRow[];
   slow_movers: TopItemRow[];
   payment_mix: PaymentMix;

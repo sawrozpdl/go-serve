@@ -364,6 +364,9 @@ func mergeDashboards(parts []ReportsDashboard) ReportsDashboard {
 		out.Daily = append(out.Daily, DailyPoint{Day: day, SalesCents: cents})
 	}
 	sort.Slice(out.Daily, func(i, j int) bool { return out.Daily[i].Day < out.Daily[j].Day })
+	// Averaged over the combined series, never by averaging branch averages:
+	// two branches charting different spans would weight each other wrongly.
+	out.DailyAvgCents, out.DailyDays = dailyAverage(out.Daily)
 	return out
 }
 

@@ -71,11 +71,15 @@ it('gives every range a non-empty chart, month-to-date for a single date', () =>
     expect(d.kpis.sales_cents).toBeGreaterThan(100000);
   }
 
-  // A single date is charted over the trailing week ending on it…
+  // A single date is charted month to date: the 1st through it (#32)…
   const today = dashboard('today');
-  expect(today.daily_from).toBe(dashboard('7d').from);
+  expect(today.daily_from).toBe(`${today.to.slice(0, 7)}-01`);
   expect(today.daily_to).toBe(today.to);
-  expect(today.daily).toHaveLength(7);
+  expect(today.daily).toHaveLength(Number(today.to.slice(8, 10)));
+  // …averaged over every bar drawn, today included…
+  const sum = today.daily.reduce((s, p) => s + p.sales_cents, 0);
+  expect(today.daily_days).toBe(today.daily.length);
+  expect(today.daily_avg_cents).toBe(Math.round(sum / today.daily.length));
   // …and a range exactly as picked.
   expect(dashboard('30d').daily_padded).toBe(false);
   expect(dashboard('30d').daily).toHaveLength(30);

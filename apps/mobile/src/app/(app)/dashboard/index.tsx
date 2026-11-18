@@ -8,7 +8,7 @@ import { View, ScrollView, RefreshControl, Pressable } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Rect } from 'react-native-svg';
+import Svg, { Line, Rect } from 'react-native-svg';
 import type { CreditCollectedRow, DashboardRange } from '@cafe-mgmt/api-types';
 import { AppText, MonoText, Heading } from '@/components/ui/Text';
 import { SegmentedField } from '@/components/ui/Field';
@@ -21,7 +21,7 @@ import { useLayout } from '@/lib/layout';
 import { useMe } from '@/api/auth';
 import { can } from '@/auth/permissions';
 import { useMovers, useReportsDashboard } from '@/api/reports';
-import { paymentMixPercents, barGeometry } from '@/finance/calc';
+import { paymentMixPercents, barGeometry, chartPeriodLabel } from '@/finance/calc';
 import { formatNPR } from '@/lib/format';
 import { errorText } from '@/lib/errorText';
 import { BranchSwitcher, useOverview } from '@/components/BranchSwitcher';
@@ -136,7 +136,7 @@ export default function Dashboard() {
             </View>
 
             {d ? <PaymentMixBar mix={d.payment_mix} /> : null}
-            {d && d.daily.length > 1 ? <SalesChart daily={d.daily} /> : null}
+            {d && d.daily.length > 0 ? <SalesChart daily={d.daily} avgCents={d.daily_avg_cents} /> : null}
 
             {d && d.top_sellers.length > 0 ? (
               <View style={{ gap: theme.spacing[2] }}>
@@ -297,26 +297,51 @@ function PaymentMixBar({ mix }: { mix: { cash_cents: number; online_cents: numbe
   );
 }
 
-function SalesChart({ daily }: { daily: { day: string; sales_cents: number }[] }) {
+/** Upper bound on a bar's width, so a short span (month to date on the 1st is
+ *  a single bar) shows bars rather than slabs. Mirrors web's 56px cap, scaled
+ *  for a phone-width panel. */
+const MAX_BAR_WIDTH = 28;
+
+/**
+ * Daily sales, the same rule as web (GitHub #32): the API charts a single date
+ * month to date and a from–to range exactly, and `avgCents` (daily_avg_cents)
+ * is the mean of every bar drawn, today included. Both come from the server,
+ * so the figure here always matches web.
+ */
+function SalesChart({ daily, avgCents }: { daily: { day: string; sales_cents: number }[]; avgCents?: number }) {
   const theme = useTheme();
   const layout = useLayout();
   const chartW = layout.width - theme.spacing[5] * 2;
   const chartH = 140;
-  const bars = barGeometry(daily, chartW, chartH, daily.length > 20 ? 2 : 4);
+  const bars = barGeometry(daily, chartW, chartH, daily.length > 20 ? 2 : 4, MAX_BAR_WIDTH);
   const maxCents = Math.max(...daily.map((x) => x.sales_cents), 0);
-  const fmtDay = (s: string) => {
-    const t = Date.parse(s);
-    return Number.isNaN(t) ? s : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  };
+  const period = chartPeriodLabel(daily[0]?.day, daily[daily.length - 1]?.day);
+  // An older API without daily_avg_cents: the same mean, computed here.
+  const avg = avgCents ?? Math.round(daily.reduce((s, x) => s + x.sales_cents, 0) / daily.length);
+  const avgY = maxCents > 0 ? chartH - (avg / maxCents) * chartH : chartH;
+  const first = bars[0];
+  const lastBar = bars[bars.length - 1];
+  const fmtDay = (s: string) => chartPeriodLabel(s, s) || s;
   return (
     <View style={{ gap: theme.spacing[2] }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <AppText variant="label">Daily sales</AppText>
-        {maxCents > 0 ? (
-          <MonoText size="2xs" muted>
-            peak {formatNPR(maxCents)}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: theme.spacing[2] }}>
+        <View style={{ flexShrink: 1 }}>
+          <AppText variant="label">Daily sales</AppText>
+          {period ? (
+            <MonoText size="2xs" muted accessibilityLabel="daily-sales-period">
+              {period}
+            </MonoText>
+          ) : null}
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <MonoText size="xs" accessibilityLabel="daily-sales-avg">
+            avg {formatNPR(avg)}/day
           </MonoText>
-        ) : null}
+          <MonoText size="2xs" muted>
+            over {daily.length} day{daily.length === 1 ? '' : 's'}
+            {maxCents > 0 ? ` · peak ${formatNPR(maxCents)}` : ''}
+          </MonoText>
+        </View>
       </View>
       <Svg width={chartW} height={chartH}>
         {bars.map((b, i) => (
@@ -334,15 +359,29 @@ function SalesChart({ daily }: { daily: { day: string; sales_cents: number }[] }
         ))}
         {/* baseline — grounds the bars so the chart reads as a chart */}
         <Rect x={0} y={chartH - 1} width={chartW} height={1} fill={theme.colors.border} />
+        {/* the average, across the bars it was taken over */}
+        {avg > 0 && first && lastBar ? (
+          <Line
+            x1={first.x}
+            x2={lastBar.x + lastBar.width}
+            y1={avgY}
+            y2={avgY}
+            stroke={theme.colors.textMuted}
+            strokeWidth={1}
+            strokeDasharray="4 3"
+          />
+        ) : null}
       </Svg>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <MonoText size="2xs" muted>
-          {fmtDay(daily[0]?.day ?? '')}
-        </MonoText>
-        <MonoText size="2xs" muted>
-          {fmtDay(daily[daily.length - 1]?.day ?? '')}
-        </MonoText>
-      </View>
+      {daily.length > 1 ? (
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <MonoText size="2xs" muted>
+            {fmtDay(daily[0]?.day ?? '')}
+          </MonoText>
+          <MonoText size="2xs" muted>
+            {fmtDay(daily[daily.length - 1]?.day ?? '')}
+          </MonoText>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -448,7 +487,7 @@ function AllBranches({ range }: { range: DashboardRange }) {
       ) : null}
 
       {t ? <PaymentMixBar mix={t.payment_mix} /> : null}
-      {t && t.daily.length > 1 ? <SalesChart daily={t.daily} /> : null}
+      {t && t.daily.length > 0 ? <SalesChart daily={t.daily} avgCents={t.daily_avg_cents} /> : null}
       <AllBranchesTopSellers range={range} />
     </>
   );

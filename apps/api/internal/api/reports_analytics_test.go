@@ -178,9 +178,12 @@ func TestGetDashboard_PopulatedAggregates(t *testing.T) {
 	if len(dash.Daily) < 1 {
 		t.Error("want at least one daily point")
 	}
-	// A single date is charted over the trailing week: seven bars, always.
-	if len(dash.Daily) != 7 {
-		t.Errorf("want 7 daily points for a single-date chart, got %d", len(dash.Daily))
+	// A single date is charted month to date: one bar per day from the 1st.
+	// The window's last instant names the tenant-local day (the harness pins
+	// every fixture to Asia/Kathmandu).
+	loc, _ := time.LoadLocation("Asia/Kathmandu")
+	if want := dash.To.Add(-time.Second).In(loc).Day(); len(dash.Daily) != want {
+		t.Errorf("want %d daily points (month to date), got %d", want, len(dash.Daily))
 	}
 	if len(dash.TopSellers) == 0 {
 		t.Error("want at least one top seller")

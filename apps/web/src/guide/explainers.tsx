@@ -117,7 +117,7 @@ export const EXPLAINERS: Explainer[] = [
   mk(
     'daily-sales',
     'Daily sales & average',
-    <>Each bar is one day’s closed-serve total (by close time). A single date is charted with the six days before it; a range is charted exactly. The dashed line is the average across the finished days shown.</>,
+    <>Each bar is one day’s closed-serve total (by close time). A single date is charted from the 1st of its month; a range is charted exactly. The dashed line is the average across every day shown.</>,
     <>
       <p>
         Each bar is the total of serves <strong>closed</strong> on that calendar day
@@ -132,8 +132,9 @@ export const EXPLAINERS: Explainer[] = [
         picked. The dates above the chart name the span shown.
       </p>
       <p>
-        Today is left out of the average until the day is over — a half-traded day
-        would drag it down every morning. Days you were closed count as zero.
+        The average covers every day on the chart, today included — so early in
+        the day, today’s unfinished takings pull it down a little. Days you were
+        closed count as zero.
       </p>
     </>,
   ),

@@ -149,16 +149,52 @@ export type Bar = { x: number; y: number; width: number; height: number };
  * Lay out a simple bar chart for daily sales. Bars fill `width` with `gap`
  * between them; the tallest maps to `height`. Returns one Bar per point (x/y
  * from the top-left, SVG-style). An all-zero series yields zero-height bars.
+ *
+ * `maxBarWidth` caps each bar, and a capped group is centred. Month to date on
+ * the 1st is a single bar (#32); uncapped it filled the whole panel and read
+ * as a slab, not a day.
  */
-export function barGeometry(points: DailyPoint[], width: number, height: number, gap = 4): Bar[] {
+export function barGeometry(
+  points: DailyPoint[],
+  width: number,
+  height: number,
+  gap = 4,
+  maxBarWidth = Number.POSITIVE_INFINITY,
+): Bar[] {
   const n = points.length;
   if (n === 0 || width <= 0) return [];
   const max = Math.max(...points.map((p) => p.sales_cents), 0);
-  const barWidth = Math.max(1, (width - gap * (n - 1)) / n);
+  const barWidth = Math.min(maxBarWidth, Math.max(1, (width - gap * (n - 1)) / n));
+  const offset = Math.max(0, (width - (barWidth * n + gap * (n - 1))) / 2);
   return points.map((p, i) => {
     const h = max > 0 ? (p.sales_cents / max) * height : 0;
-    return { x: i * (barWidth + gap), y: height - h, width: barWidth, height: h };
+    return { x: offset + i * (barWidth + gap), y: height - h, width: barWidth, height: h };
   });
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * The span the Daily sales chart draws — "Sep 1 – Sep 27", or "Oct 1" for a
+ * single bar — from its first and last YYYY-MM-DD bucket keys. Same output as
+ * web's chartPeriodLabel. Formats the key's own parts rather than going through
+ * Date, which would parse it as UTC midnight and could shift it a day.
+ */
+export function chartPeriodLabel(first: string | undefined, last: string | undefined): string {
+  const f = parseDayKey(first);
+  const l = parseDayKey(last);
+  if (!f || !l) return '';
+  const withYear = f.year !== l.year; // a span across New Year is ambiguous without it
+  const fmt = (p: DayKey) => `${p.month} ${p.day}${withYear ? `, ${p.year}` : ''}`;
+  return first === last ? fmt(f) : `${fmt(f)} – ${fmt(l)}`;
+}
+
+type DayKey = { year: number; month: string; day: number };
+
+function parseDayKey(key: string | undefined): DayKey | null {
+  const m = key ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(key) : null;
+  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
+  return m && month ? { year: Number(m[1]), month, day: Number(m[3]) } : null;
 }
 
 /**
