@@ -2,13 +2,18 @@
 # Give staging the SAME Google OAuth client as prod, and make prod's platform
 # admins owners of the seeded "Sahan Cafe" on staging.
 #
-#   infra/staging/google-from-prod.sh
+#   infra/staging/google-from-prod.sh                     # read them from prod's env over SSH
+#   GOOGLE_CLIENT_JSON=~/Downloads/client_secret_….json ADMIN_EMAILS=you@gmail.com \
+#     infra/staging/google-from-prod.sh                   # no prod access needed
+#
+# The JSON is GCP's "Download JSON" for the web client (or a new secret added to
+# it — adding a second secret does not disturb prod's).
 #
 # Prereq (done once, in GCP → APIs & Services → Credentials → prod web client):
 #   Authorized JavaScript origin:  https://goserve-staging.140-238-227-138.sslip.io
 #   Authorized redirect URI:       https://goserve-staging.140-238-227-138.sslip.io/auth/google/callback
 #
-# Values flow prod → staging over the pipe and are never printed. Re-runnable.
+# Values flow over the pipe and are never printed. Re-runnable.
 set -euo pipefail
 PROD=${PROD_SSH:-ubuntu@202.51.83.57};      PROD_KEY=${PROD_SSH_KEY:-$HOME/.ssh/goserve.pem}
 STG=${STAGING_SSH:-ubuntu@140.238.227.138}; STG_KEY=${STAGING_SSH_KEY:-$HOME/Downloads/ssh-key-2026-05-11.key}
@@ -66,6 +71,25 @@ done
 echo "api did not come back with google_enabled — check: docker compose logs api" >&2; exit 1
 REMOTE
 
-ssh -i "$PROD_KEY" -o IdentitiesOnly=yes "$PROD" \
-  'sudo grep -E "^(GOOGLE_OAUTH_CLIENT_ID|GOOGLE_OAUTH_CLIENT_SECRET|PLATFORM_ADMIN_EMAILS)=" /opt/cafe/.env' \
+# Produce the three KEY=value lines, or fail loudly before touching staging.
+source_values() {
+  if [ -n "${GOOGLE_CLIENT_JSON:-}" ]; then
+    [ -n "${ADMIN_EMAILS:-}" ] || { echo "set ADMIN_EMAILS=you@gmail.com[,…] with GOOGLE_CLIENT_JSON" >&2; return 1; }
+    python3 -I - "$GOOGLE_CLIENT_JSON" "$ADMIN_EMAILS" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c = c.get("web") or c.get("installed") or c
+print("GOOGLE_OAUTH_CLIENT_ID=" + c["client_id"])
+print("GOOGLE_OAUTH_CLIENT_SECRET=" + c["client_secret"])
+print("PLATFORM_ADMIN_EMAILS=" + sys.argv[2])
+PY
+  else
+    ssh -o ConnectTimeout=10 -i "$PROD_KEY" -o IdentitiesOnly=yes "$PROD" \
+      'sudo grep -E "^(GOOGLE_OAUTH_CLIENT_ID|GOOGLE_OAUTH_CLIENT_SECRET|PLATFORM_ADMIN_EMAILS)=" /opt/cafe/.env' \
+      || { echo "could not read prod's env (DataHub only admits SSH from its allow-listed IP)." >&2
+           echo "Use GOOGLE_CLIENT_JSON=… ADMIN_EMAILS=… instead — see the header." >&2; return 1; }
+  fi
+}
+vals=$(source_values) || { stg 'rm -f /tmp/goserve-staging-google.sh'; exit 1; }
+printf '%s\n' "$vals" \
 | stg 'sudo bash /tmp/goserve-staging-google.sh; rc=$?; rm -f /tmp/goserve-staging-google.sh; exit $rc'
