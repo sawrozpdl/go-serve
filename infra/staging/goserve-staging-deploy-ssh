@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# /usr/local/bin/goserve-staging-deploy-ssh — the ONLY thing the CI staging key
+# can run (authorized_keys: command="/usr/local/bin/goserve-staging-deploy-ssh",restrict).
+#
+#   ssh goserve-staging@… "deploy <release>"  < release.tar.gz   (server, migrate, web/)
+#   ssh goserve-staging@… "status"
+#
+# Manual deploys from an admin login use it too:
+#   ssh ubuntu@… 'SSH_ORIGINAL_COMMAND="deploy <rel>" /usr/local/bin/goserve-staging-deploy-ssh' < release.tar.gz
+set -euo pipefail
+read -r verb rel extra <<<"${SSH_ORIGINAL_COMMAND:-}"
+case "$verb" in
+  deploy)
+    [[ "${rel:-}" =~ ^[A-Za-z0-9._-]{1,80}$ ]] && [ -z "${extra:-}" ] || { echo "usage: deploy <release>" >&2; exit 2; }
+    tmp=$(mktemp -d /var/lib/goserve-staging-incoming/"$rel".XXXX)
+    trap 'rm -rf "$tmp"' EXIT
+    # at most 300 MB, only the expected members
+    head -c 300000000 | tar -xz -C "$tmp" --no-same-owner --no-same-permissions server migrate web
+    chmod -R a+rX "$tmp"
+    sudo -n /usr/local/bin/goserve-staging-deploy deploy "$rel" "$tmp"
+    ;;
+  status)
+    sudo -n /usr/local/bin/goserve-staging-deploy status
+    ;;
+  *)
+    echo "allowed: deploy <release> | status" >&2; exit 2 ;;
+esac

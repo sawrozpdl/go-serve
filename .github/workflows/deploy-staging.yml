@@ -1,0 +1,104 @@
+name: deploy-staging
+
+# Pushing (merging) to `qa` deploys API + web to the staging box:
+#   https://goserve-staging.140-238-227-138.sslip.io
+#
+#   runner: build linux/arm64 server+migrate + the web bundle
+#     ──ssh──► goserve-staging@140.238.227.138 (forced command goserve-staging-deploy-ssh)
+#       └─ sudo goserve-staging-deploy: build local images → migrate up → swap api+edge
+#                                       → /healthz within 40 s, else roll back
+#
+# The box is SHARED with unrelated workloads; the key in STAGING_SSH_KEY can only
+# run `deploy <rel>` / `status` (authorized_keys command=…,restrict). Runbook:
+# infra/staging/README.md. Mobile OTA and landing are NOT deployed from qa.
+
+on:
+  push:
+    branches: [qa]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_HOST: 140.238.227.138
+  STAGING_HOST: goserve-staging.140-238-227-138.sslip.io
+
+jobs:
+  deploy:
+    name: build + deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+          cache-dependency-path: apps/api/go.sum
+
+      - name: Build linux/arm64 binaries
+        working-directory: apps/api
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm64
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"
+          go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/rel/server" ./cmd/server
+          go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/rel/migrate" ./cmd/migrate
+          echo "REL=$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+
+      - name: Build web (staging origin baked in)
+        env:
+          VITE_API_BASE_URL: https://${{ env.STAGING_HOST }}
+          VITE_WS_BASE_URL: wss://${{ env.STAGING_HOST }}
+        run: |
+          pnpm install --frozen-lockfile=false --filter @cafe-mgmt/web...
+          pnpm --filter @cafe-mgmt/web build
+          cp -R apps/web/dist "$RUNNER_TEMP/rel/web"
+
+      - name: Configure SSH
+        env:
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          cat > ~/.ssh/config <<EOF
+          Host staging
+            HostName ${SSH_HOST}
+            User goserve-staging
+            IdentityFile ~/.ssh/staging_key
+            IdentitiesOnly yes
+            UserKnownHostsFile ${GITHUB_WORKSPACE}/infra/staging/known_hosts
+            StrictHostKeyChecking yes
+            ServerAliveInterval 15
+          EOF
+
+      - name: Deploy ${{ env.REL }}
+        run: |
+          ssh staging status || true
+          tar -C "$RUNNER_TEMP/rel" -cz server migrate web | ssh staging "deploy ${REL}"
+
+      - name: Verify public health
+        run: |
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://${STAGING_HOST}/healthz") && [ "$code" = 200 ] && break
+            sleep 3
+          done
+          echo "healthz: $code"; [ "$code" = 200 ]
+          ssh staging status

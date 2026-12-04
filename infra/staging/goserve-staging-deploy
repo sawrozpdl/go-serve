@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# /usr/local/bin/goserve-staging-deploy — root-only; reached by the CI deploy
+# user through sudoers + goserve-staging-deploy-ssh.
+#
+#   goserve-staging-deploy deploy <release> <srcdir>   srcdir = server, migrate, web/
+#   goserve-staging-deploy status
+#
+# deploy:
+#   1. build goserve-staging-{api,web}:<release> images (no registry; local tags)
+#   2. `migrate up` with the NEW migrate binary (forward-only)
+#   3. recreate api + goserve-edge on the new tag
+#   4. api /healthz must answer within 45 s, else re-create on the previous tag
+#      (migrations are not rolled back)
+#   5. keep the 5 newest image tags
+#
+# Touches ONLY the goserve-staging compose project. The box is shared.
+set -euo pipefail
+D=/opt/goserve-staging
+# .release supplies REL for interpolation; an exported REL (during deploy/rollback) wins.
+dc() {
+  local rel_env=(); [ -f "$D/.release" ] && rel_env=(--env-file "$D/.release")
+  docker compose --project-directory "$D" -f "$D/docker-compose.yml" --env-file "$D/.env" "${rel_env[@]}" "$@"
+}
+envval() { sed -n "s/^$1=//p" "$D/.env" | head -1; }
+live() { sed -n 's/^REL=//p' "$D/.release" 2>/dev/null || true; }
+# Plain `docker exec` on the fixed container name: `compose exec` costs seconds per call.
+healthy() { timeout 4 docker exec goserve-staging-goserve-edge-1 wget -q -T 2 -O /dev/null http://goserve-staging-api:8080/healthz 2>/dev/null; }
+
+case "${1:-}" in
+  status)
+    echo "live: $(live)"
+    if healthy; then echo "healthz: 200"; else echo "healthz: down"; fi
+    dc ps --format 'table {{.Service}}\t{{.Status}}'
+    exit 0 ;;
+  deploy) rel=${2:-}; src=${3:-} ;;
+  *) echo "usage: $0 deploy <release> <srcdir> | status" >&2; exit 2 ;;
+esac
+
+[[ "$rel" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || { echo "bad release name" >&2; exit 2; }
+[ -f "$src/server" ] && [ -f "$src/migrate" ] && [ -f "$src/web/index.html" ] \
+  || { echo "need server, migrate, web/index.html in $src" >&2; exit 2; }
+file "$src/server" "$src/migrate" | grep -c 'ELF 64-bit LSB executable, ARM aarch64' | grep -qx 2 \
+  || { echo "binaries are not linux/arm64 ELF" >&2; exit 2; }
+
+exec 9>/run/goserve-staging-deploy.lock
+flock -n 9 || { echo "another staging deploy is running" >&2; exit 3; }
+
+prev=$(live)
+export REL=$rel
+
+echo "==> build images ($rel)"
+docker build -q -t "goserve-staging-api:$rel" -f - "$src" >/dev/null <<'EOF'
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --chmod=755 server migrate /app/
+WORKDIR /app
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/app/server"]
+EOF
+docker build -q -t "goserve-staging-web:$rel" -f - "$src" >/dev/null <<'EOF'
+FROM caddy:2-alpine
+COPY web /srv
+EOF
+
+echo "==> db + mailpit"
+dc up -d --wait db mailpit
+
+echo "==> migrate up"
+owner_url="postgres://goserve:$(envval GOSERVE_DB_PASSWORD)@db:5432/goserve?sslmode=disable"
+if ! docker run --rm --network goserve-staging -e DATABASE_URL="$owner_url" \
+     --entrypoint /app/migrate "goserve-staging-api:$rel" up; then
+  echo "!! migrations failed — nothing switched, ${prev:-none} still live" >&2
+  exit 1
+fi
+# Migration 0001 creates app_user with a well-known password; replace it.
+dc exec -T db psql -q -U postgres -d goserve -v ON_ERROR_STOP=1 \
+  -c "ALTER ROLE app_user PASSWORD '$(envval APP_USER_DB_PASSWORD)'"
+
+echo "==> switch api + goserve-edge to $rel"
+dc up -d --no-deps --remove-orphans api goserve-edge
+start=$SECONDS
+while [ $((SECONDS - start)) -lt 45 ]; do
+  if healthy; then
+    echo "REL=$rel" > "$D/.release"
+    echo "healthy after $((SECONDS - start))s: $rel (was ${prev:-none})"
+    for repo in goserve-staging-api goserve-staging-web; do
+      docker images "$repo" --format '{{.Tag}}' | sort -r | tail -n +6 \
+        | xargs -r -I{} docker rmi -f "$repo:{}" >/dev/null || true
+    done
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "!! $rel unhealthy — rolling back to ${prev:-<none>}" >&2
+dc logs --no-log-prefix --tail 40 api >&2 || true
+if [ -n "$prev" ]; then
+  REL=$prev dc up -d --no-deps api goserve-edge
+  docker rmi -f "goserve-staging-api:$rel" "goserve-staging-web:$rel" >/dev/null 2>&1 || true
+fi
+exit 1

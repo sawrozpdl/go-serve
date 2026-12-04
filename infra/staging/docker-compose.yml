@@ -1,0 +1,121 @@
+# GoServe STAGING — runs on the shared Oracle box (ubuntu@140.238.227.138).
+#
+# Lives at /opt/goserve-staging on the box. Everything is on the private
+# `staging` network; only `goserve-edge` also joins Coolify's `coolify` network so the
+# box's existing Traefik can route the staging hostname to it. No host ports
+# are published.
+#
+# Image tags come from /opt/goserve-staging/.release (REL=…), written by
+# goserve-staging-deploy. Compose-level secrets (DB superuser, host, mail UI
+# login) come from /opt/goserve-staging/.env; the API's own env is api.env so
+# the API container never sees the Postgres superuser password.
+#
+# The box is SHARED with unrelated production workloads: keep the resource
+# limits, never publish ports, never touch containers outside this project.
+
+name: goserve-staging
+
+x-limits: &limits
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  db:
+    <<: *limits
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
+      POSTGRES_DB: postgres
+      # Read by initdb.sh on first boot only.
+      GOSERVE_DB_PASSWORD: ${GOSERVE_DB_PASSWORD:?}
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=60", "-c", "timezone=UTC"]
+    volumes:
+      - ./data/pg:/var/lib/postgresql
+      - ./initdb.sh:/docker-entrypoint-initdb.d/10-goserve.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d goserve"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+    cpus: 1.0
+    networks: [staging]
+
+  mailpit:
+    <<: *limits
+    image: axllent/mailpit:v1.27
+    environment:
+      MP_WEBROOT: /mail/
+      MP_MAX_MESSAGES: 2000
+      # The API's mailer insists on STARTTLS + AUTH (it is written for real
+      # relays). Mailpit offers both with a cert signed by our own staging CA,
+      # which the API trusts via SSL_CERT_DIR.
+      MP_SMTP_TLS_CERT: /certs/mailpit.crt
+      MP_SMTP_TLS_KEY: /certs/mailpit.key
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+    volumes:
+      - ./certs:/certs:ro
+    mem_limit: 256m
+    networks:
+      staging:
+        # The edge also sits on the SHARED coolify network, where plain
+        # service names collide with other projects (another stack already
+        # answers to "mailpit" there). The edge only ever dials these aliases.
+        aliases: [goserve-staging-mailpit]
+
+  api:
+    <<: *limits
+    image: goserve-staging-api:${REL:?}
+    env_file: api.env
+    environment:
+      HTTP_ADDR: ":8080"
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_ROOT: /data/uploads
+      # Trust the staging CA (mailpit) IN ADDITION to the system bundle.
+      SSL_CERT_DIR: /etc/goserve-ca
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./certs/ca.crt:/etc/goserve-ca/ca.crt:ro
+    depends_on:
+      db: { condition: service_healthy }
+      mailpit: { condition: service_started }
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      staging:
+        aliases: [goserve-staging-api]
+
+  # Named so its DNS name on the shared coolify network is unambiguous.
+  goserve-edge:
+    <<: *limits
+    image: goserve-staging-web:${REL:?}
+    environment:
+      MAIL_UI_USER: ${MAIL_UI_USER:?}
+      MAIL_UI_HASH: ${MAIL_UI_HASH:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on: [api]
+    mem_limit: 128m
+    networks: [staging, coolify]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.routers.goserve-staging-http.entrypoints=http
+      - traefik.http.routers.goserve-staging-http.rule=Host(`${STAGING_HOST:?}`)
+      - traefik.http.routers.goserve-staging-http.middlewares=goserve-staging-https
+      - traefik.http.middlewares.goserve-staging-https.redirectscheme.scheme=https
+      - traefik.http.routers.goserve-staging.entrypoints=https
+      - traefik.http.routers.goserve-staging.rule=Host(`${STAGING_HOST:?}`)
+      - traefik.http.routers.goserve-staging.tls=true
+      - traefik.http.routers.goserve-staging.tls.certresolver=letsencrypt
+      - traefik.http.routers.goserve-staging.service=goserve-staging
+      - traefik.http.services.goserve-staging.loadbalancer.server.port=80
+
+networks:
+  staging:
+    name: goserve-staging
+  coolify:
+    external: true

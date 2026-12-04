@@ -1,0 +1,41 @@
+# Staging edge: serves the SPA and proxies the API on ONE origin, so there is
+# no CORS and the WebSocket rides the same host. TLS is terminated upstream by
+# the box's Traefik (Coolify proxy); this listens on plain :80.
+{
+	admin off
+	auto_https off
+	servers {
+		# Traefik sits in front on the docker network: keep its X-Forwarded-For
+		# so the API's per-IP rate limits see the real client.
+		trusted_proxies static private_ranges
+	}
+	# Upstreams use project-unique aliases, never bare service names: this
+	# container is also on the shared coolify network (see docker-compose.yml).
+}
+
+:80 {
+	encode zstd gzip
+
+	@api path /v1 /v1/* /auth/* /public/* /mcp /mcp/* /ws /healthz /readyz /uploads/*
+	handle @api {
+		reverse_proxy goserve-staging-api:8080
+	}
+
+	# Mailpit UI — every email staging sends (OTP codes, shift summaries) lands
+	# here instead of a real inbox. Basic auth from .env.
+	handle /mail* {
+		basic_auth {
+			{$MAIL_UI_USER} {$MAIL_UI_HASH}
+		}
+		reverse_proxy goserve-staging-mailpit:8025
+	}
+
+	handle {
+		root * /srv
+		header X-Robots-Tag "noindex, nofollow"
+		@play path /play/*
+		rewrite @play /play.html
+		try_files {path} /index.html
+		file_server
+	}
+}
