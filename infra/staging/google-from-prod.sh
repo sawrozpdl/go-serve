@@ -25,7 +25,8 @@ stg 'cat > /tmp/goserve-staging-google.sh' <<'REMOTE'
 set -euo pipefail
 D=/opt/goserve-staging
 from_prod=$(cat)
-get() { printf '%s\n' "$from_prod" | sed -n "s/^$1=//p" | head -1; }
+# prod's env file quotes its values ('…'); strip one layer of ' or " quotes.
+get() { printf '%s\n' "$from_prod" | sed -n "s/^$1=//p" | head -1 | sed -E "s/^(['\"])(.*)\\1\$/\\2/"; }
 id=$(get GOOGLE_OAUTH_CLIENT_ID); secret=$(get GOOGLE_OAUTH_CLIENT_SECRET); admins=$(get PLATFORM_ADMIN_EMAILS)
 [ -n "$id" ] && [ -n "$secret" ] || { echo "prod env has no Google client — nothing changed" >&2; exit 1; }
 host=$(sed -n 's/^STAGING_HOST=//p' "$D/.env")
@@ -75,7 +76,7 @@ REMOTE
 source_values() {
   if [ -n "${GOOGLE_CLIENT_JSON:-}" ]; then
     [ -n "${ADMIN_EMAILS:-}" ] || { echo "set ADMIN_EMAILS=you@gmail.com[,…] with GOOGLE_CLIENT_JSON" >&2; return 1; }
-    python3 -I - "$GOOGLE_CLIENT_JSON" "$ADMIN_EMAILS" <<'PY'
+    python3 -I - "$GOOGLE_CLIENT_JSON" "$ADMIN_EMAILS" <<'PY'   # heredoc = its own stdin
 import json, sys
 c = json.load(open(sys.argv[1]))
 c = c.get("web") or c.get("installed") or c
@@ -84,12 +85,14 @@ print("GOOGLE_OAUTH_CLIENT_SECRET=" + c["client_secret"])
 print("PLATFORM_ADMIN_EMAILS=" + sys.argv[2])
 PY
   else
-    ssh -o ConnectTimeout=10 -i "$PROD_KEY" -o IdentitiesOnly=yes "$PROD" \
+    # -n: this script is often piped into bash, so stdin IS the rest of the
+    # script — an ssh reading stdin would swallow it and bash would exit silently.
+    ssh -n -o ConnectTimeout=10 -i "$PROD_KEY" -o IdentitiesOnly=yes "$PROD" \
       'sudo grep -E "^(GOOGLE_OAUTH_CLIENT_ID|GOOGLE_OAUTH_CLIENT_SECRET|PLATFORM_ADMIN_EMAILS)=" /opt/cafe/.env' \
       || { echo "could not read prod's env (DataHub only admits SSH from its allow-listed IP)." >&2
            echo "Use GOOGLE_CLIENT_JSON=… ADMIN_EMAILS=… instead — see the header." >&2; return 1; }
   fi
 }
-vals=$(source_values) || { stg 'rm -f /tmp/goserve-staging-google.sh'; exit 1; }
+vals=$(source_values) || { stg 'rm -f /tmp/goserve-staging-google.sh' </dev/null; exit 1; }
 printf '%s\n' "$vals" \
 | stg 'sudo bash /tmp/goserve-staging-google.sh; rc=$?; rm -f /tmp/goserve-staging-google.sh; exit $rc'
