@@ -28,6 +28,12 @@ describe('findSimilar', () => {
     expect(ids(findSimilar({ name: 'Ánil' }, [{ id: 'x', name: 'Anil' }], get))).toEqual(['x']);
   });
 
+  it('keeps Devanagari vowel signs significant', () => {
+    const list = [{ id: 'ram', name: 'राम' }];
+    expect(ids(findSimilar({ name: 'राम' }, list, get))).toEqual(['ram']);
+    expect(findSimilar({ name: 'रम' }, list, get)).toEqual([]);
+  });
+
   it('matches on a later word ("thapa" → Sita Thapa) and on several typed words', () => {
     expect(ids(findSimilar({ name: 'thapa' }, books, get))).toEqual(['sita']);
     expect(ids(findSimilar({ name: 'ram bah' }, books, get))).toEqual(['ram']);

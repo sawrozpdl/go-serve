@@ -1591,6 +1591,18 @@ func runMerge(
 		return false
 	}
 
+	// The source's category-promotion rows are derived from ITS basket, and
+	// syncCategoryPromotions below rebuilds the destination's from the combined
+	// one — so drop them rather than carry them over. Carrying them relied on
+	// the sync's DELETE, which a waived destination skips: the cashier's
+	// removed promotion came back on the merged bill and survived close.
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM order_adjustments WHERE order_id = $1 AND menu_category_id IS NOT NULL`, srcID,
+	); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+
 	// Re-point items, adjustments and rewards onto the destination tab.
 	for _, q := range []string{
 		`UPDATE order_items SET order_id = $2 WHERE order_id = $1`,

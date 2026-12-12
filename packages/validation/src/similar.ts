@@ -34,7 +34,7 @@ export const SIMILAR_MIN_QUERY = 2;
 const CONTAINS_MIN = 3;
 
 /**
- * Fold for comparison: lower-case, accents dropped ("Ánil" ≡ "anil"). Keeps a
+ * Fold for comparison: lower-case, Latin accents dropped ("Ánil" ≡ "anil"). Keeps a
  * map from each folded code unit back to its [start, end) in the original, so a
  * match found in the folded text can be highlighted in the text the user sees.
  */
@@ -43,7 +43,9 @@ function fold(raw: string): { text: string; spans: [number, number][] } {
   const spans: [number, number][] = [];
   let i = 0;
   for (const ch of raw) {
-    const f = ch.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    // Only the Latin combining accents (U+0300–036F). Stripping every \p{M}
+    // would also drop Devanagari vowel signs, so राम would match रम.
+    const f = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     for (let k = 0; k < f.length; k++) spans.push([i, i + ch.length]);
     text += f;
     i += ch.length;

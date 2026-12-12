@@ -284,3 +284,31 @@ func TestMergeIntoOrder_TwoRewardsRefused(t *testing.T) {
 		withParam("id", src.String())).
 		expectErr(409, "two_rewards")
 }
+
+func TestMergeIntoOrder_WaivedDestinationStaysWaived(t *testing.T) {
+	// The cashier took the promotion off the destination bill. Merging a tab
+	// that still carries its own promotion row must not bring it back.
+	fx := newTenant(t)
+	cat := fx.seedCategoryWithDiscount("Breakfast", 1000) // 10%
+	toast := fx.seedMenuItem(cat, "Toast", 20000)
+
+	src := fx.seedOpenOrder(nil)
+	fx.seedOrderItem(src, toast, 1, 20000)
+	fx.adminExec(`
+		INSERT INTO order_adjustments (tenant_id, order_id, type, amount_cents, reason, menu_category_id, percent_bp)
+		VALUES ($1, $2, 'discount', 2000, 'promotion', $3, 1000)`, fx.Tenant, src, cat)
+	dst := fx.seedOpenOrder(nil)
+	fx.seedOrderItem(dst, toast, 1, 20000)
+	fx.adminExec(`UPDATE orders SET promotions_waived = true WHERE id = $1`, dst)
+
+	callHandler(t, fx, MoveOrder(testHub()), "POST", "/", mergeBody(dst),
+		withParam("id", src.String())).expectStatus(200)
+
+	var rows int
+	fx.adminScan([]any{&rows}, `
+		SELECT count(*) FROM order_adjustments
+		WHERE order_id = $1 AND menu_category_id IS NOT NULL`, dst)
+	if rows != 0 {
+		t.Fatalf("waived destination has %d promotion rows after the merge, want 0", rows)
+	}
+}
