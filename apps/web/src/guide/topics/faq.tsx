@@ -93,7 +93,8 @@ export const faq: GuideTopic = {
           <Collapsible title="A guest wants to move table">
             <p>
               Use <strong>Move / merge tab</strong> on the tab. Moving onto a table that
-              already has a tab merges the two, after asking.
+              already has a tab merges the two, after asking. The same dialog lists the
+              other open takeaways, so two takeaways for one customer can be combined.
             </p>
           </Collapsible>
         </>

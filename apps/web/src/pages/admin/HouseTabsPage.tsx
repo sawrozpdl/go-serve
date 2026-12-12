@@ -29,6 +29,7 @@ import { toast } from '@/lib/toast';
 import { usePermissions } from '@/lib/permissions';
 import { useOverview } from '@/lib/useBranchNav';
 import { CombinedCredit, OwedElsewhere } from '@/components/CombinedCredit';
+import { ExistingCreditHint } from '@/components/ExistingCreditHint';
 import {
   useHouseTabs,
   useHouseTab,
@@ -275,7 +276,15 @@ function BranchHouseTabsPage() {
 
       <NewTabModal
         open={showNew}
+        tabs={list}
         onClose={() => setShowNew(false)}
+        onPickExisting={(t) => {
+          // The person meant an account that already exists — take them to
+          // its ledger rather than letting a duplicate split the debt. An
+          // archived one is opened in place; its ledger offers Restore.
+          setShowNew(false);
+          setOpenId(t.id);
+        }}
         onSubmit={async (values) => {
           try {
             await create.mutateAsync(values);
@@ -299,12 +308,17 @@ function BranchHouseTabsPage() {
 
 function NewTabModal({
   open,
+  tabs,
   onClose,
+  onPickExisting,
   onSubmit,
   pending,
 }: {
   open: boolean;
+  /** Every account, archived included — the duplicate hint searches them. */
+  tabs: readonly HouseTab[];
   onClose: () => void;
+  onPickExisting: (tab: HouseTab) => void;
   onSubmit: (v: {
     name: string;
     notes: string;
@@ -375,6 +389,18 @@ function NewTabModal({
         {phoneError
           ? <div className="field-error">{phoneError}</div>
           : <div className="field-hint">How you chase this debt — required.</div>}
+
+        {/* Below both fields it searches, so the panel appearing never shoves
+            the input being typed in out from under the cursor. */}
+        <ExistingCreditHint
+          tabs={tabs}
+          name={name}
+          phone={phone}
+          onPick={(t) => {
+            reset();
+            onPickExisting(t);
+          }}
+        />
 
         <label>Notes</label>
         <textarea

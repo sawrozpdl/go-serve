@@ -1245,16 +1245,20 @@ func RenameOrder(hub *realtime.Hub) http.HandlerFunc {
 
 // =========================================================================
 // MOVE / MERGE a tab — POST /v1/orders/:id/move
-// Body: { service_table_id: uuid|null }
+// Body: { service_table_id: uuid|null } or { merge_into_order_id: uuid }
 //
 //   - null target    → detach to take-away (frees the old table)
 //   - free table      → transfer the tab (frees old, occupies new)
 //   - occupied table  → MERGE this tab's items + adjustments into the table's
 //                       existing open order, then retire the (now empty)
 //                       source order as cancelled.
+//   - merge_into_order_id → MERGE into that open order directly. This is how two
+//                       takeaway tabs become one (neither has a table to name),
+//                       and how a seated tab folds into a takeaway.
 //
-// Handles the "guests changed tables mid-order" and "assign a walk-in tab to a
-// table" flows from one place so there's a single, well-tested path.
+// Handles the "guests changed tables mid-order", "assign a walk-in tab to a
+// table" and "these two takeaways are one party" flows from one place so
+// there's a single, well-tested path — every merge goes through mergeOrderInto.
 // =========================================================================
 
 func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
@@ -1264,19 +1268,38 @@ func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, "bad_request", "invalid order id")
 			return
 		}
-		t, _ := appctx.TenantFromContext(r.Context())
-
+		// json.RawMessage for service_table_id so "absent" and "null" differ:
+		// null is a real request (detach to take-away), absent is not.
 		var body struct {
-			ServiceTableID *uuid.UUID `json:"service_table_id"`
+			ServiceTableID   json.RawMessage `json:"service_table_id"`
+			MergeIntoOrderID *uuid.UUID      `json:"merge_into_order_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+		var tableTarget *uuid.UUID
+		if len(body.ServiceTableID) > 0 && string(body.ServiceTableID) != "null" {
+			var id uuid.UUID
+			if err := json.Unmarshal(body.ServiceTableID, &id); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad_request", "invalid service_table_id")
+				return
+			}
+			tableTarget = &id
+		}
+		// One destination per request. A table AND an order is ambiguous — which
+		// one did the cashier tap? Refuse rather than guess.
+		if body.MergeIntoOrderID != nil && len(body.ServiceTableID) > 0 {
+			writeErr(w, http.StatusBadRequest, "bad_request",
+				"send service_table_id or merge_into_order_id, not both")
+			return
+		}
 		log := appctx.Logger(r.Context())
 		log.DebugContext(r.Context(), "orders.move",
-			"order_id", orderID, "target_table", ifNotNilUUID(body.ServiceTableID))
+			"order_id", orderID, "target_table", ifNotNilUUID(tableTarget),
+			"merge_into", ifNotNilUUID(body.MergeIntoOrderID))
 		tx := appctx.Tx(r.Context())
+		user, _ := appctx.UserFromContext(r.Context())
 
 		// Source must exist + be open.
 		var status string
@@ -1296,7 +1319,12 @@ func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
 			return
 		}
 
-		target := body.ServiceTableID
+		if body.MergeIntoOrderID != nil {
+			mergeIntoOrder(w, r, hub, tx, orderID, srcTable, *body.MergeIntoOrderID, user.ID)
+			return
+		}
+
+		target := tableTarget
 
 		// No-op: the tab is already where it's being moved to.
 		if uuidPtrEqual(srcTable, target) {
@@ -1343,41 +1371,7 @@ func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
 		summary := ""
 
 		if mergeInto != nil {
-			// MERGE. Refuse if money has already been recorded on the source —
-			// moving payments between tabs is a settlement event, not a move.
-			var payCount int
-			if err := tx.QueryRow(r.Context(),
-				`SELECT count(*) FROM payments WHERE order_id = $1`, orderID,
-			).Scan(&payCount); err != nil {
-				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-				return
-			}
-			if payCount > 0 {
-				writeErr(w, http.StatusConflict, "settle_before_merge",
-					"this tab already has recorded payments — settle or remove them before merging")
-				return
-			}
-			// Re-point items + adjustments onto the destination tab.
-			if _, err := tx.Exec(r.Context(),
-				`UPDATE order_items SET order_id = $2 WHERE order_id = $1`, orderID, *mergeInto); err != nil {
-				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-				return
-			}
-			if _, err := tx.Exec(r.Context(),
-				`UPDATE order_adjustments SET order_id = $2 WHERE order_id = $1`, orderID, *mergeInto); err != nil {
-				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-				return
-			}
-			// Retire the (now empty) source. Done directly so the kitchen-sent
-			// guard on CancelOrder doesn't block it — its items already moved.
-			mergeNote := fmt.Sprintf("merged into %s", targetLabel)
-			if _, err := tx.Exec(r.Context(), `
-				UPDATE orders
-				SET status = 'cancelled', cancelled_at = now(),
-				    notes = CASE WHEN notes = '' THEN $2 ELSE notes || ' · ' || $2 END
-				WHERE id = $1 AND status = 'open'
-			`, orderID, mergeNote); err != nil {
-				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			if !runMerge(w, r, tx, orderID, *mergeInto, targetLabel, user.ID) {
 				return
 			}
 			resultID = *mergeInto
@@ -1403,47 +1397,242 @@ func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
 			}
 		}
 
-		// Free the vacated table in every branch (transfer, detach, merge). A
-		// frictionless 'free' (not 'dirty') keeps a wrong-table correction quick.
-		if srcTable != nil {
-			_, _ = tx.Exec(r.Context(),
-				`UPDATE service_tables SET status = 'free' WHERE id = $1 AND status IN ('occupied', 'dirty')`,
-				*srcTable)
-		}
+		finishMove(w, r, hub, tx, orderID, resultID, srcTable, target, merged, summary)
+	}
+}
 
-		if err := audit.Log(r.Context(), tx, audit.Entry{
-			Action: "update", Entity: "order", EntityID: &orderID, Summary: summary,
-		}); err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
+// finishMove is the shared tail of every move and merge: free the vacated
+// table, audit, broadcast, respond.
+func finishMove(
+	w http.ResponseWriter, r *http.Request, hub *realtime.Hub, tx pgx.Tx,
+	orderID, resultID uuid.UUID, srcTable, target *uuid.UUID, merged bool, summary string,
+) {
+	t, _ := appctx.TenantFromContext(r.Context())
 
-		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
-			Topic:  realtime.TopicTables,
-			Action: "table.moved",
-			Ref: map[string]any{
-				"order_id": orderID.String(),
-				"from":     ifNotNilUUID(srcTable),
-				"to":       ifNotNilUUID(target),
-			},
-		})
-		// Invalidate both the source (now retired on merge) and the destination
-		// order detail on every connected client.
+	// Free the vacated table in every branch (transfer, detach, merge). A
+	// frictionless 'free' (not 'dirty') keeps a wrong-table correction quick.
+	if srcTable != nil {
+		_, _ = tx.Exec(r.Context(),
+			`UPDATE service_tables SET status = 'free' WHERE id = $1 AND status IN ('occupied', 'dirty')`,
+			*srcTable)
+	}
+
+	if err := audit.Log(r.Context(), tx, audit.Entry{
+		Action: "update", Entity: "order", EntityID: &orderID, Summary: summary,
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+
+	hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
+		Topic:  realtime.TopicTables,
+		Action: "table.moved",
+		Ref: map[string]any{
+			"order_id": orderID.String(),
+			"from":     ifNotNilUUID(srcTable),
+			"to":       ifNotNilUUID(target),
+		},
+	})
+	// Invalidate both the source (now retired on merge) and the destination
+	// order detail on every connected client.
+	hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
+		Topic:  realtime.TopicOrders,
+		Action: "order.moved",
+		Ref:    map[string]any{"order_id": orderID.String()},
+	})
+	if resultID != orderID {
 		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
 			Topic:  realtime.TopicOrders,
 			Action: "order.moved",
-			Ref:    map[string]any{"order_id": orderID.String()},
+			Ref:    map[string]any{"order_id": resultID.String()},
 		})
-		if resultID != orderID {
-			hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
-				Topic:  realtime.TopicOrders,
-				Action: "order.moved",
-				Ref:    map[string]any{"order_id": resultID.String()},
-			})
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{"order_id": resultID.String(), "merged": merged})
 	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"order_id": resultID.String(), "merged": merged})
+}
+
+// mergeIntoOrder handles { merge_into_order_id }: fold the source tab into a
+// specific open order, whether or not that order holds a table.
+func mergeIntoOrder(
+	w http.ResponseWriter, r *http.Request, hub *realtime.Hub, tx pgx.Tx,
+	srcID uuid.UUID, srcTable *uuid.UUID, dstID uuid.UUID, userID uuid.UUID,
+) {
+	if dstID == srcID {
+		writeErr(w, http.StatusBadRequest, "bad_request", "a tab cannot be merged into itself")
+		return
+	}
+	var dstStatus, dstLabel string
+	var dstTable *uuid.UUID
+	if err := tx.QueryRow(r.Context(), `
+		SELECT o.status::text, o.service_table_id,
+		       COALESCE(st.name, NULLIF(btrim(o.table_label), ''),
+		         CASE o.order_type WHEN 'takeaway' THEN 'Takeaway'
+		                           WHEN 'delivery' THEN 'Delivery' ELSE 'Dine-in' END)
+		FROM orders o
+		LEFT JOIN service_tables st ON st.id = o.service_table_id
+		WHERE o.id = $1
+	`, dstID).Scan(&dstStatus, &dstTable, &dstLabel); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "target_not_found", "the tab to merge into was not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	if dstStatus != "open" {
+		writeErr(w, http.StatusConflict, "target_not_open", "the tab to merge into is no longer open")
+		return
+	}
+	if !runMerge(w, r, tx, srcID, dstID, dstLabel, userID) {
+		return
+	}
+	finishMove(w, r, hub, tx, srcID, dstID, srcTable, dstTable, true,
+		fmt.Sprintf("merged tab into %s", dstLabel))
+}
+
+// runMerge folds src into dst inside the caller's transaction: every item,
+// adjustment and QR reward moves, the destination's category promotions are
+// rebuilt, and the (now empty) source is retired as cancelled. It writes the
+// error response itself and returns false when the merge is refused.
+//
+// Every merge — onto an occupied table or into a named order — goes through
+// here, so the guards cannot drift apart between the two entry points.
+func runMerge(
+	w http.ResponseWriter, r *http.Request, tx pgx.Tx,
+	srcID, dstID uuid.UUID, dstLabel string, userID uuid.UUID,
+) bool {
+	ctx := r.Context()
+
+	// Lock both rows in a fixed order so two cashiers merging A→B and B→A at
+	// the same moment cannot deadlock or each fold into a tab the other closed.
+	var srcMeal, dstMeal bool
+	var srcLabel, dstOwnLabel string
+	var dstTable *uuid.UUID
+	rows, err := tx.Query(ctx, `
+		SELECT id, is_staff_meal, btrim(table_label), service_table_id, status::text
+		FROM orders WHERE id = ANY($1) ORDER BY id FOR UPDATE
+	`, []uuid.UUID{srcID, dstID})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+	found := 0
+	for rows.Next() {
+		var id uuid.UUID
+		var meal bool
+		var label, status string
+		var table *uuid.UUID
+		if err := rows.Scan(&id, &meal, &label, &table, &status); err != nil {
+			rows.Close()
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return false
+		}
+		if status != "open" {
+			rows.Close()
+			writeErr(w, http.StatusConflict, "order_not_open", "both tabs must still be open to merge")
+			return false
+		}
+		found++
+		if id == srcID {
+			srcMeal, srcLabel = meal, label
+		} else {
+			dstMeal, dstOwnLabel, dstTable = meal, label, table
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+	if found != 2 {
+		writeErr(w, http.StatusNotFound, "not_found", "order not found")
+		return false
+	}
+
+	// A staff meal is never a sale (0085). Folding one into a paying tab would
+	// bill the customer for the team's food; folding a paying tab into the
+	// staff meal would make a sale vanish. Neither is a merge.
+	if srcMeal || dstMeal {
+		writeErr(w, http.StatusConflict, "staff_meal_merge",
+			"staff meals can't be merged with a customer's tab")
+		return false
+	}
+
+	// Refuse if money has already been recorded on the source — moving
+	// payments between tabs is a settlement event, not a move.
+	var payCount int
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM payments WHERE order_id = $1`, srcID,
+	).Scan(&payCount); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+	if payCount > 0 {
+		writeErr(w, http.StatusConflict, "settle_before_merge",
+			"this tab already has recorded payments — settle or remove them before merging")
+		return false
+	}
+
+	// One QR reward per bill (engage_redemptions' partial unique index). If both
+	// carry one, the cashier has to choose which to keep; otherwise the reward
+	// travels with its discount row instead of being stranded on a cancelled tab.
+	var srcRewards, dstRewards int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE order_id = $1), count(*) FILTER (WHERE order_id = $2)
+		FROM engage_redemptions
+		WHERE order_id IN ($1, $2) AND reverted_at IS NULL
+	`, srcID, dstID).Scan(&srcRewards, &dstRewards); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+	if srcRewards > 0 && dstRewards > 0 {
+		writeErr(w, http.StatusConflict, "two_rewards",
+			"both tabs have a QR reward applied — remove one before merging")
+		return false
+	}
+
+	// Re-point items, adjustments and rewards onto the destination tab.
+	for _, q := range []string{
+		`UPDATE order_items SET order_id = $2 WHERE order_id = $1`,
+		`UPDATE order_adjustments SET order_id = $2 WHERE order_id = $1`,
+		`UPDATE engage_redemptions SET order_id = $2 WHERE order_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, srcID, dstID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return false
+		}
+	}
+
+	// Each tab arrived with its own category-promotion rows. Rebuild them
+	// against the combined basket — otherwise a category is discounted twice.
+	if err := syncCategoryPromotions(ctx, tx, dstID, userID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+
+	// "Ram" merged into an unnamed takeaway should still be Ram's order: the
+	// destination keeps its own name, but borrows the source's when it has none.
+	if dstTable == nil && dstOwnLabel == "" && srcLabel != "" {
+		if _, err := tx.Exec(ctx,
+			`UPDATE orders SET table_label = $2 WHERE id = $1`, dstID, srcLabel); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return false
+		}
+	}
+
+	// Retire the (now empty) source. Done directly so the kitchen-sent guard on
+	// CancelOrder doesn't block it — its items already moved.
+	mergeNote := fmt.Sprintf("merged into %s", dstLabel)
+	if _, err := tx.Exec(ctx, `
+		UPDATE orders
+		SET status = 'cancelled', cancelled_at = now(),
+		    notes = CASE WHEN notes = '' THEN $2 ELSE notes || ' · ' || $2 END
+		WHERE id = $1 AND status = 'open'
+	`, srcID, mergeNote); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return false
+	}
+	return true
 }
 
 func ifNotNilUUID(p *uuid.UUID) any {

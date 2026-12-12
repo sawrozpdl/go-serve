@@ -4455,6 +4455,29 @@ table.t tbody tr.row-warn td:first-child { box-shadow: inset 3px 0 0 var(--amber
   color: var(--ink-400);
   margin-bottom: var(--space-3);
 }
+/* Section head carrying an action on the right (Takeaway "New"). The label
+   yields first so the button never wraps under it on a narrow phone. */
+.floor-section-head--action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.floor-section-head__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.floor-section-add {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 10px;
+}
 /* "Unknown +" tile — dashed CTA to open a tab without a table. */
 /* Tab header · the serve-type switch. Sits in the topbar actions, so it must
    not push the refresh button off a narrow tablet. */
@@ -4761,6 +4784,28 @@ table.t tbody tr.row-warn td:first-child { box-shadow: inset 3px 0 0 var(--amber
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-400);
+}
+/* Labelled group of options (Merge with another takeaway / Seat at a table). */
+.move-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.move-group + .move-group,
+.move-option + .move-group,
+.move-group + .move-option {
+  margin-top: 8px;
+}
+.move-group-head {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-400);
+}
+/* Refused, not busy: the row says why (e.g. "settle recorded payments first"). */
+.move-option.blocked[disabled] {
+  cursor: not-allowed;
 }
 
 /* ---- Order history page ------------------------------------------------- */
@@ -16319,4 +16364,99 @@ a.overview-tile__label:hover { color: var(--amber-fg); }
 .branch-billing__date {
   font-size: 11.5px;
   color: var(--ink-400);
+}
+
+/* "Already on your books?" — existing credit accounts that look like the one
+   being created (ExistingCreditHint). A suggestion, so it reads as help, not
+   as an error: tinted panel, no red. */
+.similar-hint {
+  margin: 0 0 var(--field-gap, 14px);
+  border: 1px solid var(--amber-500);
+  border-radius: var(--radius-sm);
+  background: var(--tint-3, var(--ink-900));
+  overflow: hidden;
+}
+.similar-hint__head {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--amber-fg);
+  border-bottom: 1px solid var(--ink-800);
+}
+.similar-hint__head span {
+  font-weight: 400;
+  color: var(--ink-400);
+}
+.similar-hint__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.similar-hint__list li + li {
+  border-top: 1px solid var(--ink-800);
+}
+.similar-hint__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.similar-hint__row:hover,
+.similar-hint__row:focus-visible {
+  background: var(--ink-850);
+}
+.similar-hint__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.similar-hint__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.similar-hint__name mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--amber-500);
+  text-underline-offset: 3px;
+}
+.similar-hint__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-400);
+}
+.similar-hint__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--ink-700);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.similar-hint__tag--strong {
+  border-color: var(--amber-500);
+  color: var(--amber-fg);
+}
+.similar-hint__owed {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ink-300, var(--ink-400));
 }

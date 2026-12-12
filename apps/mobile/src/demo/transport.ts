@@ -173,7 +173,9 @@ const ROUTES: Route[] = [
     orders.renameOrder(params[0], String(body.table_label ?? '')),
   ),
   route('POST', `/v1/orders/${UUID}/move`, ({ params, body }) =>
-    orders.moveOrder(params[0], (body.service_table_id as string | null) ?? null),
+    typeof body.merge_into_order_id === 'string'
+      ? orders.mergeIntoOrder(params[0], body.merge_into_order_id)
+      : orders.moveOrder(params[0], (body.service_table_id as string | null) ?? null),
   ),
   route('POST', `/v1/orders/${UUID}/items`, ({ params, body }) =>
     orders.addItems(params[0], body as never),

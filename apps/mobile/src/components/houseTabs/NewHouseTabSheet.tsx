@@ -11,16 +11,29 @@ import { AppText } from '@/components/ui/Text';
 import { Button } from '@/components/ui/Button';
 import { AmountInput } from '@/components/ui/AmountInput';
 import { useTheme, type Theme } from '@/theme';
-import { useCreateHouseTab } from '@/api/houseTabs';
+import { useCreateHouseTab, useHouseTabs } from '@/api/houseTabs';
+import type { HouseTab } from '@cafe-mgmt/api-types';
+import { ExistingCreditHint } from './ExistingCreditHint';
 import { useConnectivity } from '@/stores/connectivity';
 import { isValidPhone, normalizePhone, PHONE_HINT } from '@cafe-mgmt/validation';
 import { toast } from '@/lib/toast';
 import { errorText } from '@/lib/errorText';
 
-export function NewHouseTabSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function NewHouseTabSheet({
+  open,
+  onClose,
+  onPickExisting,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** The person meant an account that already exists — open it instead. */
+  onPickExisting?: (tab: HouseTab) => void;
+}) {
   const theme = useTheme();
   const offline = useConnectivity((s) => s.mode === 'offline');
   const create = useCreateHouseTab();
+  // Already loaded by the Credit list behind this sheet — no extra request.
+  const tabs = useHouseTabs();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
@@ -82,6 +95,20 @@ export function NewHouseTabSheet({ open, onClose }: { open: boolean; onClose: ()
           keyboardType="phone-pad"
           style={fieldStyle(theme)}
         />
+        {/* Below both fields it searches, so it never pushes the input being
+            typed in out from under the cursor. */}
+        {onPickExisting ? (
+          <ExistingCreditHint
+            tabs={tabs.data ?? []}
+            name={name}
+            phone={phone}
+            mode="open"
+            onPick={(t) => {
+              reset();
+              onPickExisting(t);
+            }}
+          />
+        ) : null}
         <AppSheet.TextInput
           value={notes}
           onChangeText={setNotes}

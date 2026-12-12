@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { bucketOpenOrders } from './floor';
+import { bucketOpenOrders, sortServesByName } from './floor';
 import type { Order } from '@/lib/api';
 
 /** Only the fields bucketOpenOrders reads — the rest of Order is irrelevant. */
@@ -56,5 +56,53 @@ describe('bucketOpenOrders', () => {
     expect(got.byTable.size).toBe(0);
     expect(got.walkins).toEqual([]);
     expect(got.staffMeals).toEqual([]);
+  });
+});
+
+describe('takeaway ordering', () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 0, 1, 10, min)).toISOString();
+
+  it('sorts named serves A→Z, ignoring case and accents', () => {
+    const got = bucketOpenOrders([
+      order({ id: 's', table_label: 'sita', opened_at: at(1) }),
+      order({ id: 'r', table_label: 'Ram', opened_at: at(2) }),
+      order({ id: 'a', table_label: 'Ánil', opened_at: at(3) }),
+    ]).walkins.map((o) => o.id);
+    expect(got).toEqual(['a', 'r', 's']);
+  });
+
+  it('compares digits numerically', () => {
+    const got = sortServesByName([
+      order({ id: '10', table_label: 'Bike 10', opened_at: at(1) }),
+      order({ id: '2', table_label: 'Bike 2', opened_at: at(2) }),
+    ]).map((o) => o.id);
+    expect(got).toEqual(['2', '10']);
+  });
+
+  it('puts unnamed serves after named ones, oldest first', () => {
+    const got = sortServesByName([
+      order({ id: 'u-new', table_label: '', opened_at: at(9) }),
+      order({ id: 'zed', table_label: 'Zed', opened_at: at(5) }),
+      order({ id: 'u-old', opened_at: at(1) }),
+      order({ id: 'blank', table_label: '   ', opened_at: at(3) }),
+    ]).map((o) => o.id);
+    expect(got).toEqual(['zed', 'u-old', 'blank', 'u-new']);
+  });
+
+  it('breaks a name tie on arrival', () => {
+    const got = sortServesByName([
+      order({ id: 'late', table_label: 'Ram', opened_at: at(8) }),
+      order({ id: 'early', table_label: 'ram', opened_at: at(2) }),
+    ]).map((o) => o.id);
+    expect(got).toEqual(['early', 'late']);
+  });
+
+  it('does not mutate its input', () => {
+    const input = [
+      order({ id: 'b', table_label: 'B', opened_at: at(1) }),
+      order({ id: 'a', table_label: 'A', opened_at: at(2) }),
+    ];
+    sortServesByName(input);
+    expect(input.map((o) => o.id)).toEqual(['b', 'a']);
   });
 });

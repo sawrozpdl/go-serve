@@ -158,6 +158,86 @@ export function resolveServeLabel(o: {
   );
 }
 
+/**
+ * Order table-less serves for the floor: named tabs first, A→Z, then the
+ * unnamed ones oldest-first.
+ *
+ * Arrival order made a long takeaway list a hunt — "where's Ram's?" meant
+ * reading every tile. Names sort the way a person reads them (case- and
+ * accent-insensitive, digits numerically, so "Table 2" precedes "Table 10").
+ * An unnamed serve has no name to sort by, only its channel ("Takeaway"), so
+ * those go last in the order they arrived: the oldest has waited longest.
+ *
+ * Returns a new array; the input is not touched.
+ */
+export function sortServesByName<T extends { table_label?: string | null; opened_at: string }>(
+  orders: readonly T[],
+): T[] {
+  // `|| ''`: optimistic offline rows have been seen without a timestamp.
+  const byAge = (a: T, b: T) => (a.opened_at || '').localeCompare(b.opened_at || '');
+  return [...orders].sort((a, b) => {
+    const an = a.table_label?.trim() ?? '';
+    const bn = b.table_label?.trim() ?? '';
+    if (an && !bn) return -1;
+    if (!an && bn) return 1;
+    if (an && bn) {
+      const c = an.localeCompare(bn, undefined, { sensitivity: 'base', numeric: true });
+      if (c !== 0) return c;
+    }
+    return byAge(a, b);
+  });
+}
+
+export type FloorBuckets<T> = {
+  /** Open order per service_table_id, for the table grid. */
+  byTable: Map<string, T>;
+  /** Table-less serves (takeaway, delivery, named walk-ins), sorted by name —
+   *  see sortServesByName. */
+  walkins: T[];
+  /** The table-less staff-meals tab. Never a sale. */
+  staffMeals: T[];
+};
+
+/**
+ * Split the open orders behind a Floor screen into what it shows: the table
+ * grid, the takeaway list and the staff meals. Shared by web and mobile so the
+ * two floors cannot disagree about where a serve belongs.
+ *
+ * Bucketing on `service_table_id` alone used to drop every staff meal into the
+ * walk-in grid — a staff meal has no table by construction (0076) — where it
+ * rendered as an ordinary paying guest whose money would never arrive.
+ */
+export function bucketOpenOrders<
+  T extends {
+    service_table_id?: string | null;
+    is_staff_meal?: boolean;
+    table_label?: string | null;
+    opened_at: string;
+  },
+>(orders: readonly T[]): FloorBuckets<T> {
+  const byTable = new Map<string, T>();
+  const walkins: T[] = [];
+  const staffMeals: T[] = [];
+
+  for (const o of orders) {
+    // A table always wins. The DB forbids a staff meal from holding one, but
+    // this is also handed optimistic/offline rows that have not been through
+    // the constraint yet, and a tile that disappears from the table grid is a
+    // table the floor thinks is free.
+    if (o.service_table_id) {
+      byTable.set(o.service_table_id, o);
+      continue;
+    }
+    if (o.is_staff_meal) {
+      staffMeals.push(o);
+      continue;
+    }
+    walkins.push(o);
+  }
+
+  return { byTable, walkins: sortServesByName(walkins), staffMeals };
+}
+
 export type TabState = {
   key:
     | 'empty'

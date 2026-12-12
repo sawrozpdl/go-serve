@@ -20,14 +20,16 @@ export const floor: GuideTopic = {
         <>
           <p>
             The Floor shows every table at a glance. Tap a free table to start a serve;
-            tap a running one to open its tab. For food leaving the building, use the{' '}
-            <strong>Takeaway</strong> tile.
+            tap a running one to open its tab. For food leaving the building, use{' '}
+            <strong>New takeaway</strong> beside the takeaway heading (or the Takeaway
+            tile at the end of the list).
           </p>
           <p>
             A takeaway opens straight away without asking for a name, so the queue never
             waits on typing. Tap the name at the top of the tab to give it one —
             “Suresh”, “blue jacket”, “phone order” — and it shows up that way on the
-            floor, on the docket and in History.
+            floor, on the docket and in History. Named takeaways are listed A→Z, then
+            the unnamed ones, oldest first.
           </p>
           <p>
             Every serve is <strong>dine-in</strong>, <strong>takeaway</strong> or{' '}
@@ -83,7 +85,7 @@ export const floor: GuideTopic = {
     {
       id: 'floor-changes',
       heading: 'Discounts, moving, and taking things off',
-      keywords: ['discount', 'void', 'move table', 'merge', 'transfer', 'cancel', 'remove item', 'reward'],
+      keywords: ['discount', 'void', 'move table', 'merge', 'merge takeaway', 'combine', 'transfer', 'cancel', 'remove item', 'reward'],
       body: (
         <>
           <p>
@@ -94,7 +96,9 @@ export const floor: GuideTopic = {
           </p>
           <p>
             <strong>Move or merge</strong> shifts a whole tab to another table, or joins two
-            tabs — for guests who change table, or two tables that turn out to be one party.
+            tabs — for guests who change table, two tables that turn out to be one party, or
+            two takeaways for the same customer. A tab that already has a payment recorded
+            can’t be merged; staff meals never merge with a customer’s tab.
           </p>
           <Collapsible title="Removing an item, before and after it’s sent">
             <p>

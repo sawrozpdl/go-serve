@@ -96,8 +96,10 @@ export function TicketPanel({
           </Pressable>
           {/* Move/merge — needs a persisted order (not a draft) and, unlike
               rename, is offered for both walk-in and table-seated tabs. Dimmed
-              (not hidden) while offline, since there's no offline queue path. */}
-          {ctrl.canMove && onMove && ctrl.orderId ? (
+              (not hidden) while offline, since there's no offline queue path.
+              Never on a staff meal: it may not hold a table (0076) nor merge
+              with a paying tab (the API refuses), so there is nothing to offer. */}
+          {ctrl.canMove && onMove && ctrl.orderId && !ctrl.isStaffMeal ? (
             <Pressable
               onPress={onMove}
               disabled={ctrl.offline}

@@ -1067,7 +1067,10 @@ export function TabPage() {
               <Percent size={14} strokeWidth={1.5} />
             </button>
           )}
-          {canMoveTab && (
+          {/* Not on a staff meal: it may not hold a table (0076) and may not be
+              merged with a paying tab (the API refuses), so Move has nothing
+              valid to offer it. */}
+          {canMoveTab && !isStaffMeal && (
             <button
               type="button"
               className="btn"

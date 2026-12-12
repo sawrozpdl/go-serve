@@ -13,6 +13,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   addOnKey,
   addOnsUnitCents,
+  bucketOpenOrders,
   hasModifierGroups,
   resolveServeLabel,
   toAddOnChoices,
@@ -59,6 +60,10 @@ import {
   useRemoveAdjustment,
 } from '@/api/settle';
 import { discountTotal, checkoutChargesHint, afterDiscount } from '@/order/totals';
+
+/** Where a tab is being moved: a table (null = detach to take-away), or a
+ *  specific open order to merge into (its label feeds the success toast). */
+export type MoveTarget = { tableId: string | null } | { orderId: string; label: string };
 
 export function useOrderController() {
   const params = useLocalSearchParams<{ orderId: string; tableId?: string; tableName?: string }>();
@@ -113,11 +118,10 @@ export function useOrderController() {
   const offline = useConnectivity((s) => s.mode === 'offline');
 
   // Open orders keyed by table — lets the move sheet flag a target table that
-  // already has a tab running as a merge instead of a plain transfer.
-  const openByTable = new Map<string, Order>();
-  for (const o of openOrders.data ?? []) {
-    if (o.service_table_id) openByTable.set(o.service_table_id, o);
-  }
+  // already has a tab running as a merge instead of a plain transfer — plus
+  // the open takeaways (sorted by name, staff meals excluded), which are merge
+  // targets in their own right: a takeaway has no table to name.
+  const { byTable: openByTable, walkins: openWalkIns } = bucketOpenOrders(openOrders.data ?? []);
 
   const [confirmSend, setConfirmSend] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -574,15 +578,27 @@ export function useOrderController() {
   // plain transfer — see MoveTableSheet for the confirm-before-merge step).
   // No offline queue path exists for this endpoint, so it's blocked outright.
   const doMove = useCallback(
-    async (targetId: string | null) => {
+    async (target: MoveTarget) => {
       if (!orderId) return;
       if (isOffline()) {
         toast.error('Reconnect to move this tab', 'Moving tabs needs a connection');
         return;
       }
       try {
-        const res = await move.mutateAsync({ orderId, service_table_id: targetId });
-        toast.success(res.merged ? 'Tabs merged' : targetId ? 'Tab moved' : 'Moved to take-away');
+        const res = await move.mutateAsync(
+          'orderId' in target
+            ? { orderId, merge_into_order_id: target.orderId }
+            : { orderId, service_table_id: target.tableId },
+        );
+        toast.success(
+          res.merged
+            ? 'orderId' in target
+              ? `Merged into ${target.label}`
+              : 'Tabs merged'
+            : 'tableId' in target && target.tableId
+              ? 'Tab moved'
+              : 'Moved to take-away',
+        );
         setMoveOpen(false);
         if (res.merged && res.order_id !== orderId) {
           router.replace({ pathname: '/floor/[orderId]', params: { orderId: res.order_id } });
@@ -774,6 +790,7 @@ export function useOrderController() {
     // move/merge data
     tables,
     openByTable,
+    openWalkIns,
     // handlers
     addMenuItem,
     // What the menu grid should call on tap: opens the add-on picker for items

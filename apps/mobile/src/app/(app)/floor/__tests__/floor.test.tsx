@@ -226,14 +226,82 @@ describe('Floor', () => {
     });
 
     await renderWithProviders(<Floor />);
-    // Its own section — never in Walk-ins, where it would read as a paying guest.
+    // Its own section — never with the takeaways, where it would read as a
+    // paying guest. The takeaway section is there (for "+ New") but empty.
     await screen.findByText('Staff meals · not sales');
-    expect(screen.queryByText('Walk-ins')).toBeNull();
+    expect(screen.getByTestId('takeaway-empty')).toBeOnTheScreen();
 
     fireEvent.press(screen.getByLabelText('new-staff-meal'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/floor/[orderId]',
       params: { orderId: 'o-meal' },
     });
+  });
+
+  it('lists tables first, then takeaways, then staff meals — the same order as web', async () => {
+    await renderWithProviders(<Floor />);
+    await screen.findByText('Ram');
+    const headers = screen.getAllByRole('header').map((h) => String(h.props.children));
+    const tables = headers.findIndex((h) => h.startsWith('Tables'));
+    const takeaway = headers.findIndex((h) => h.startsWith('Takeaway & walk-ins'));
+    expect(tables).toBeGreaterThanOrEqual(0);
+    expect(takeaway).toBeGreaterThan(tables);
+  });
+
+  it('opens a new takeaway from the section header, not just the FAB', async () => {
+    await renderWithProviders(<Floor />);
+    await screen.findByText('Ram');
+    fireEvent.press(screen.getByText('+ New'));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/floor/[orderId]/menu',
+      params: { orderId: 'new' },
+    });
+    expect(useDraftCart.getState().tableId).toBeNull();
+  });
+
+  it('sorts takeaways by name, unnamed ones last', async () => {
+    const base = {
+      service_table_id: null,
+      status: 'open',
+      live_subtotal_cents: 100,
+      items_total: 1,
+      items_pending: 1,
+      items_in_progress: 0,
+      items_ready: 0,
+      items_served: 0,
+    };
+    mockFetchByPath({
+      '/v1/me': () => ({
+        json: { user_id: 'u', email: 'a@b.c', name: 'A', active_permissions: ['order:create', 'order:read'], memberships: [] },
+      }),
+      '/v1/tables': () => ({ json: { tables: [] } }),
+      '/v1/orders': () => ({
+        json: {
+          orders: [
+            { ...base, id: 'u', table_label: '', order_type: 'takeaway', opened_at: '2026-01-01T10:00:00Z' },
+            { ...base, id: 's', table_label: 'sita', order_type: 'takeaway', opened_at: '2026-01-01T10:01:00Z' },
+            { ...base, id: 'r', table_label: 'Ram', order_type: 'takeaway', opened_at: '2026-01-01T10:02:00Z' },
+          ],
+        },
+      }),
+    });
+    await renderWithProviders(<Floor />);
+    await screen.findByText('sita');
+    const names = screen.getAllByText(/^(Ram|sita|Takeaway)$/).map((n) => String(n.props.children));
+    expect(names).toEqual(['Ram', 'sita', 'Takeaway']);
+  });
+
+  it('hides an empty takeaway section from someone who cannot open one', async () => {
+    mockFetchByPath({
+      '/v1/me': () => ({
+        json: { user_id: 'u', email: 'a@b.c', name: 'A', active_permissions: ['order:read'], memberships: [] },
+      }),
+      '/v1/tables': () => ({ json: { tables: [] } }),
+      '/v1/orders': () => ({ json: { orders: [] } }),
+    });
+    await renderWithProviders(<Floor />);
+    await screen.findByText('No tables yet');
+    expect(screen.queryByText(/Takeaway & walk-ins/)).toBeNull();
+    expect(screen.queryByText('+ New')).toBeNull();
   });
 });

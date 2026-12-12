@@ -266,16 +266,7 @@ export function moveOrder(
     : undefined;
 
   if (existing) {
-    for (const line of order.items) {
-      line.order_id = existing.id;
-      existing.items.push(line);
-    }
-    for (const p of w.payments) if (p.order_id === order.id) p.order_id = existing.id;
-    order.items = [];
-    order.status = 'cancelled';
-    order.closed_at = nowIso();
-    recompute(order);
-    recompute(existing);
+    foldInto(order, existing);
     if (from && from.id !== targetTableId && from.status === 'occupied') from.status = 'free';
     return { order_id: existing.id, merged: true };
   }
@@ -285,6 +276,41 @@ export function moveOrder(
   if (from && from.id !== target?.id && from.status === 'occupied') from.status = 'free';
   if (target && target.status === 'free') target.status = 'occupied';
   return { order_id: order.id, merged: false };
+}
+
+/** Merge a tab into a specific open order — how two takeaways become one
+ *  (mirrors the API's { merge_into_order_id }). */
+export function mergeIntoOrder(orderId: string, targetOrderId: string): { order_id: string; merged: boolean } {
+  const order = findOrder(orderId);
+  const target = findOrder(targetOrderId);
+  if (order.id === target.id) throw conflict('bad_request', 'a tab cannot be merged into itself');
+  if (order.status !== 'open') throw conflict(`already_${order.status}`, `order is ${order.status}`);
+  if (target.status !== 'open') throw conflict('target_not_open', 'the tab to merge into is no longer open');
+  if (order.is_staff_meal || target.is_staff_meal) {
+    throw conflict('staff_meal_merge', "staff meals can't be merged with a customer's tab");
+  }
+  const from = findTable(order.service_table_id);
+  foldInto(order, target);
+  // The destination keeps its own name, but borrows the source's when it has none.
+  if (!target.service_table_id && !target.table_label?.trim() && order.table_label?.trim()) {
+    target.table_label = order.table_label.trim();
+  }
+  if (from && from.status === 'occupied') from.status = 'free';
+  return { order_id: target.id, merged: true };
+}
+
+function foldInto(order: ReturnType<typeof findOrder>, into: ReturnType<typeof findOrder>): void {
+  const w = getWorld();
+  for (const line of order.items) {
+    line.order_id = into.id;
+    into.items.push(line);
+  }
+  for (const p of w.payments) if (p.order_id === order.id) p.order_id = into.id;
+  order.items = [];
+  order.status = 'cancelled';
+  order.closed_at = nowIso();
+  recompute(order);
+  recompute(into);
 }
 
 /** Advance a kitchen line. Timestamps are set once (COALESCE-style), so a

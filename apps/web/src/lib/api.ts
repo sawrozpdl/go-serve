@@ -1985,12 +1985,15 @@ export function useMoveOrder() {
   return useMutation<
     { order_id: string; merged: boolean },
     ApiError,
-    { orderId: string; service_table_id: string | null }
+    // Exactly one destination: a table (null = detach to take-away), or a
+    // specific open order to merge into — how two takeaways become one.
+    | { orderId: string; service_table_id: string | null }
+    | { orderId: string; merge_into_order_id: string }
   >({
-    mutationFn: ({ orderId, service_table_id }) =>
+    mutationFn: ({ orderId, ...body }) =>
       request('POST', `/v1/orders/${orderId}/move`, {
         tenantSlug: slug!,
-        body: { service_table_id },
+        body,
       }),
     onSuccess: (data, vars) => {
       qc.invalidateQueries({ queryKey: ['orders'] });

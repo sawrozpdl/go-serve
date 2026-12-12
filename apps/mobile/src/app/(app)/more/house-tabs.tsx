@@ -153,7 +153,16 @@ export default function HouseTabs() {
       />
       )}
 
-      <NewHouseTabSheet open={newOpen} onClose={() => setNewOpen(false)} />
+      <NewHouseTabSheet
+        open={newOpen}
+        onClose={() => setNewOpen(false)}
+        onPickExisting={(t) => {
+          // Swap sheets rather than stack them: the form is abandoned in favour
+          // of the account it would have duplicated.
+          setNewOpen(false);
+          setOpenId(t.id);
+        }}
+      />
       <HouseTabDetailSheet id={openId} onClose={() => setOpenId(null)} />
     </View>
   );

@@ -1,8 +1,12 @@
 /**
- * Floor — the table grid + walk-in tabs on the Docket surface. A pinned top
- * bar carries the cafe wordmark, a live/offline stamp and the "New walk-in"
- * action; only the grid scrolls beneath it. Occupied tiles carry the amber
- * edge + live total; free tiles stay quiet; dirty tiles sweep.
+ * Floor — the table grid, then takeaway tabs, then staff meals (the same order
+ * as web's FloorPage). A pinned top bar carries the cafe wordmark and a
+ * live/offline stamp; only the content scrolls beneath it. Occupied tiles carry
+ * the amber edge + live total; free tiles stay quiet; dirty tiles sweep.
+ *
+ * A new takeaway starts from the FAB or the section's "+ New" — the latter
+ * sits right where the takeaway list is, so a long table grid above it never
+ * means scrolling back up for the button.
  */
 import { useCallback, useMemo } from 'react';
 import { View, RefreshControl, ScrollView } from 'react-native';
@@ -10,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { haptics } from '@/lib/haptics';
 import { Armchair, Plus, UtensilsCrossed } from 'lucide-react-native';
-import { type Order, type ServiceTable } from '@cafe-mgmt/api-types';
+import { bucketOpenOrders, type Order, type ServiceTable } from '@cafe-mgmt/api-types';
 import { AppText, MonoText } from '@/components/ui/Text';
 import { Fab } from '@/components/ui/Fab';
 import { Section } from '@/components/ui/Section';
@@ -50,19 +54,21 @@ export default function Floor() {
   const canSweep = can(me.data, 'table:update');
   const canStaffMeal = canCreate;
 
-  // A table always wins; otherwise a staff meal gets its own section rather
-  // than sitting in Walk-ins looking like a paying guest (web: lib/floor.ts).
-  const { byTable, walkIns, staffMeals } = useMemo(() => {
-    const map = new Map<string, Order>();
-    const walk: Order[] = [];
-    const meals: Order[] = [];
-    for (const o of orders.data ?? []) {
-      if (o.service_table_id) map.set(o.service_table_id, o);
-      else if (o.is_staff_meal) meals.push(o);
-      else walk.push(o);
-    }
-    return { byTable: map, walkIns: walk, staffMeals: meals };
-  }, [orders.data]);
+  // Shared with web: a table always wins; a staff meal gets its own section
+  // rather than sitting with the takeaways looking like a paying guest; and the
+  // takeaways come named-A→Z, then unnamed oldest-first.
+  const { byTable, walkins: walkIns, staffMeals } = useMemo(
+    () => bucketOpenOrders(orders.data ?? []),
+    [orders.data],
+  );
+
+  // One handler for the FAB and the section's "+ New".
+  // (PressableScale already fires the selection haptic for the FAB.)
+  const startWalkIn = useCallback(() => {
+    // Fresh walk-in draft (no table) — created on the server only on send.
+    startDraft(null, null);
+    router.push({ pathname: '/floor/[orderId]/menu', params: { orderId: 'new' } });
+  }, [router]);
 
   // Staff meals are one shared, running tab — what the team ate, never who ate
   // it (0085). Rejoin it if it is open; otherwise start a draft. It never
@@ -203,41 +209,15 @@ export default function Floor() {
         contentContainerStyle={{
           paddingHorizontal: theme.spacing[5],
           paddingTop: theme.spacing[4],
-          paddingBottom: insets.bottom + theme.spacing[8],
+          // The takeaway cards are now the LAST thing on the page and span the
+          // full width, so the FAB (56dp, inset spacing[5]) would sit on the
+          // last card's amount. Leave room to scroll it clear.
+          paddingBottom: insets.bottom + theme.spacing[8] + (canCreate ? 56 + theme.spacing[5] : 0),
         }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.primary} />
         }
       >
-        {walkIns.length > 0 ? (
-          // Plain rows with explicit margins. Reanimated `layout`/`entering`
-          // animations don't compose with sibling spacing — they repositioned
-          // rows and left the last one bleeding into the Tables header — so the
-          // per-row animation wrappers were dropped here. The Section's own
-          // marginBottom guarantees clear separation before Tables.
-          <Section title="Walk-ins" count={walkIns.length} style={{ marginBottom: theme.spacing[5] }}>
-            <View>
-              {walkIns.map((o) => (
-                <View key={o.id} style={{ marginBottom: theme.spacing[3] }}>
-                  <TabCard order={o} onPress={openOrder} />
-                </View>
-              ))}
-            </View>
-          </Section>
-        ) : null}
-
-        {staffMeals.length > 0 ? (
-          <Section title="Staff meals · not sales" style={{ marginBottom: theme.spacing[5] }}>
-            <View>
-              {staffMeals.map((o) => (
-                <View key={o.id} style={{ marginBottom: theme.spacing[3] }}>
-                  <TabCard order={o} onPress={openOrder} />
-                </View>
-              ))}
-            </View>
-          </Section>
-        ) : null}
-
         <Section title="Tables" count={tablesData.length || undefined}>
           {tables.isLoading ? (
             <Grid columns={cols}>
@@ -269,18 +249,56 @@ export default function Floor() {
             </Grid>
           )}
         </Section>
+
+        {walkIns.length > 0 || canCreate ? (
+          // Plain rows with explicit margins. Reanimated `layout`/`entering`
+          // animations don't compose with sibling spacing — they repositioned
+          // rows and left the last one bleeding into the next header — so the
+          // per-row animation wrappers were dropped here.
+          //
+          // Shown even when empty for someone who can open one, so "+ New" has
+          // a home; a viewer without order:create sees it only when there is
+          // something in it.
+          <Section
+            title="Takeaway & walk-ins"
+            count={walkIns.length || undefined}
+            action={canCreate ? { label: '+ New', onPress: startWalkIn } : undefined}
+            style={{ marginTop: theme.spacing[6] }}
+          >
+            {walkIns.length > 0 ? (
+              <View>
+                {walkIns.map((o) => (
+                  <View key={o.id} style={{ marginBottom: theme.spacing[3] }}>
+                    <TabCard order={o} onPress={openOrder} />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <AppText variant="faint" style={{ fontSize: theme.text.sm }} testID="takeaway-empty">
+                No takeaway open.
+              </AppText>
+            )}
+          </Section>
+        ) : null}
+
+        {staffMeals.length > 0 ? (
+          <Section title="Staff meals · not sales" style={{ marginTop: theme.spacing[6] }}>
+            <View>
+              {staffMeals.map((o) => (
+                <View key={o.id} style={{ marginBottom: theme.spacing[3] }}>
+                  <TabCard order={o} onPress={openOrder} />
+                </View>
+              ))}
+            </View>
+          </Section>
+        ) : null}
       </ScrollView>
 
       {canCreate ? (
         <Fab
           accessibilityLabel="new-walkin"
           icon={<Plus size={26} color={theme.colors.onBrand} strokeWidth={2.4} />}
-          onPress={() => {
-            // (PressableScale already fires the selection haptic.)
-            // Fresh walk-in draft (no table) — created on the server only on send.
-            startDraft(null, null);
-            router.push({ pathname: '/floor/[orderId]/menu', params: { orderId: 'new' } });
-          }}
+          onPress={startWalkIn}
         />
       ) : null}
     </View>

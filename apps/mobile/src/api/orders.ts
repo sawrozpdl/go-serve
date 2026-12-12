@@ -338,19 +338,29 @@ export function useCancelOrder() {
   });
 }
 
+/** Exactly one destination: a table (null = detach to take-away), or a specific
+ *  open order to merge into — how two takeaways become one. */
+export type MoveOrderVars =
+  | { orderId: string; service_table_id: string | null }
+  | { orderId: string; merge_into_order_id: string };
+
 export function useMoveOrder() {
   const slug = useSlug();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { orderId: string; service_table_id: string | null }) =>
-      api.post<{ order_id: string; merged: boolean }>(
-        `/v1/orders/${vars.orderId}/move`,
-        { service_table_id: vars.service_table_id },
-        { tenantSlug: slug },
-      ),
-    onSuccess: () => {
+    mutationFn: ({ orderId, ...body }: MoveOrderVars) =>
+      api.post<{ order_id: string; merged: boolean }>(`/v1/orders/${orderId}/move`, body, {
+        tenantSlug: slug,
+      }),
+    onSuccess: (data, vars) => {
       void qc.invalidateQueries({ queryKey: qk.orders(slug ?? '') });
       void qc.invalidateQueries({ queryKey: qk.tables(slug ?? '') });
+      // The source changed (moved, or closed by a merge) and on a merge the
+      // destination gained items — neither detail may be served from cache.
+      void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', vars.orderId) });
+      if (data.order_id !== vars.orderId) {
+        void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', data.order_id) });
+      }
     },
   });
 }

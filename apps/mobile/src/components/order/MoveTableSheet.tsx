@@ -1,13 +1,15 @@
 /**
- * MoveTableSheet — reassign this tab to another table, detach it to
- * take-away, or merge it into a table's already-open tab. Mirrors web's
- * MoveTableModal: a merge target is visually distinct and requires a native
- * confirm (Alert.alert, mobile's analogue of web's useConfirm) before the
- * items fold into the destination and this tab closes.
+ * MoveTableSheet — reassign this tab to another table, detach it to take-away,
+ * or merge it into another open tab: a seated one (pick its table) or a
+ * takeaway (pick the order itself — a takeaway has no table to name). Mirrors
+ * web's MoveTableModal: merge targets are visually distinct and need a native
+ * confirm (Alert.alert, mobile's analogue of web's useConfirm) before the items
+ * fold into the destination and this tab closes.
  */
 import type { ReactNode } from 'react';
 import { Alert, View } from 'react-native';
-import { Coffee, GitMerge, ArrowRight } from 'lucide-react-native';
+import { Coffee, GitMerge, ArrowRight, ShoppingBag } from 'lucide-react-native';
+import { resolveServeLabel, type Order } from '@cafe-mgmt/api-types';
 import { AppSheet } from '@/components/ui/AppSheet';
 import { AppText, MonoText } from '@/components/ui/Text';
 import { Card } from '@/components/ui/Card';
@@ -15,22 +17,102 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { AppIcon } from '@/components/ui/Icon';
 import { useTheme } from '@/theme';
 import { formatNPR } from '@/lib/format';
-import type { OrderController } from './useOrderController';
+import type { MoveTarget, OrderController } from './useOrderController';
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function MoveTableSheet({ ctrl }: { ctrl: OrderController }) {
   const theme = useTheme();
-  const others = (ctrl.tables.data ?? []).filter((t) => t.id !== ctrl.order.service_table_id);
+  const self = ctrl.order;
+  const selfName = resolveServeLabel(self);
+  const isTakeaway = !self.service_table_id;
+  const others = (ctrl.tables.data ?? []).filter((t) => t.id !== self.service_table_id);
+  const otherTakeaways = ctrl.openWalkIns.filter((o) => o.id !== ctrl.orderId);
+  // The server refuses to merge a tab that already took money (moving payments
+  // is a settlement, not a move). Say so on the row instead of after the tap.
+  const hasPayments = (self.paid_cents ?? 0) > 0;
 
-  function confirmMerge(targetId: string) {
+  function confirmMerge(target: MoveTarget, into: Order) {
+    const dstName = resolveServeLabel(into);
+    const n = self.items_total ?? 0;
     Alert.alert(
-      'Merge into that tab?',
-      `That table already has an open tab. This will move every item from this tab onto it and close this one. Can't be undone.`,
+      `Merge ${selfName} into ${dstName}?`,
+      n > 0
+        ? `${selfName}'s ${plural(n, 'item')} move onto ${dstName}'s tab and ${selfName} closes. This can't be undone.`
+        : `${selfName} closes and ${dstName} carries on. This can't be undone.`,
       [
         { text: 'Back', style: 'cancel' },
-        { text: 'Merge tabs', style: 'destructive', onPress: () => ctrl.doMove(targetId) },
+        { text: 'Merge tabs', style: 'destructive', onPress: () => ctrl.doMove(target) },
       ],
     );
   }
+
+  const takeawayGroup =
+    otherTakeaways.length > 0 ? (
+      <Group label={isTakeaway ? 'Merge with another takeaway' : 'Merge into a takeaway'}>
+        {otherTakeaways.map((o) => {
+          const label = resolveServeLabel(o);
+          return (
+            <Card
+              key={o.id}
+              onPress={() => confirmMerge({ orderId: o.id, label }, o)}
+              disabled={ctrl.movePending || hasPayments}
+              accessibilityLabel={`merge-into-${o.id}`}
+            >
+              <Row
+                icon={<ShoppingBag size={16} color={theme.colors.stamp.brand.fg} />}
+                title={label}
+                subtitle={
+                  hasPayments
+                    ? 'settle recorded payments first'
+                    : `${plural(o.items_total, 'item')} · ${formatNPR(o.live_subtotal_cents)}`
+                }
+                trailing={<GitMerge size={14} color={theme.colors.stamp.brand.fg} />}
+              />
+            </Card>
+          );
+        })}
+      </Group>
+    ) : null;
+
+  const tableRows = others.map((t) => {
+    const oo = ctrl.openByTable.get(t.id);
+    const isMerge = !!oo && oo.id !== ctrl.orderId;
+    return (
+      <Card
+        key={t.id}
+        onPress={() => (isMerge ? confirmMerge({ tableId: t.id }, oo!) : ctrl.doMove({ tableId: t.id }))}
+        disabled={ctrl.movePending || (isMerge && hasPayments)}
+      >
+        <Row
+          icon={
+            isMerge ? (
+              <GitMerge size={16} color={theme.colors.stamp.brand.fg} />
+            ) : (
+              <AppIcon name={t.icon || 'Armchair'} size={16} color={theme.colors.textMuted} />
+            )
+          }
+          title={t.name}
+          subtitle={
+            isMerge
+              ? hasPayments
+                ? 'settle recorded payments first'
+                : `merge — open tab ${formatNPR(oo!.live_subtotal_cents)}`
+              : t.status === 'free'
+                ? 'free'
+                : t.status
+          }
+          trailing={
+            isMerge ? (
+              <GitMerge size={14} color={theme.colors.stamp.brand.fg} />
+            ) : (
+              <ArrowRight size={14} color={theme.colors.textFaint} />
+            )
+          }
+        />
+      </Card>
+    );
+  });
 
   return (
     <AppSheet open={ctrl.moveOpen} onClose={() => ctrl.setMoveOpen(false)} title="Move / merge tab" full>
@@ -41,8 +123,13 @@ export function MoveTableSheet({ ctrl }: { ctrl: OrderController }) {
           gap: theme.spacing[2],
         }}
       >
-        {ctrl.order.service_table_id ? (
-          <Card onPress={() => ctrl.doMove(null)} disabled={ctrl.movePending}>
+        {/* A takeaway's likeliest move is joining another takeaway ("these two
+            are one party"), so that group leads; a seated tab's is another
+            table, so its rows keep their original order. */}
+        {isTakeaway ? takeawayGroup : null}
+
+        {!isTakeaway ? (
+          <Card onPress={() => ctrl.doMove({ tableId: null })} disabled={ctrl.movePending}>
             <Row
               icon={<Coffee size={16} color={theme.colors.textMuted} />}
               title="Take-away"
@@ -58,48 +145,38 @@ export function MoveTableSheet({ ctrl }: { ctrl: OrderController }) {
           </AppText>
         ) : null}
 
-        {others.map((t) => {
-          const oo = ctrl.openByTable.get(t.id);
-          const isMerge = !!oo && oo.id !== ctrl.orderId;
-          return (
-            <Card
-              key={t.id}
-              onPress={() => (isMerge ? confirmMerge(t.id) : ctrl.doMove(t.id))}
-              disabled={ctrl.movePending}
-            >
-              <Row
-                icon={
-                  isMerge ? (
-                    <GitMerge size={16} color={theme.colors.stamp.brand.fg} />
-                  ) : (
-                    <AppIcon name={t.icon || 'Armchair'} size={16} color={theme.colors.textMuted} />
-                  )
-                }
-                title={t.name}
-                subtitle={
-                  isMerge
-                    ? `merge — open tab ${formatNPR(oo!.live_subtotal_cents)}`
-                    : t.status === 'free'
-                      ? 'free'
-                      : t.status
-                }
-                trailing={
-                  isMerge ? (
-                    <GitMerge size={14} color={theme.colors.stamp.brand.fg} />
-                  ) : (
-                    <ArrowRight size={14} color={theme.colors.textFaint} />
-                  )
-                }
-              />
-            </Card>
-          );
-        })}
+        {others.length > 0 ? (
+          isTakeaway || otherTakeaways.length > 0 ? (
+            <Group label={isTakeaway ? 'Seat at a table' : 'Tables'}>{tableRows}</Group>
+          ) : (
+            tableRows
+          )
+        ) : null}
 
-        {!ctrl.tables.isPending && others.length === 0 && !ctrl.order.service_table_id ? (
-          <EmptyState title="No other tables set up yet." />
+        {!isTakeaway ? takeawayGroup : null}
+
+        {!ctrl.tables.isPending && isTakeaway && others.length === 0 && otherTakeaways.length === 0 ? (
+          <EmptyState title="No tables or other takeaways to move this tab to." />
         ) : null}
       </AppSheet.ScrollView>
     </AppSheet>
+  );
+}
+
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  const theme = useTheme();
+  return (
+    <View style={{ gap: theme.spacing[2], marginTop: theme.spacing[2] }} accessibilityLabel={label}>
+      <MonoText
+        size="2xs"
+        muted
+        accessibilityRole="header"
+        style={{ letterSpacing: 1.6, textTransform: 'uppercase' }}
+      >
+        {label}
+      </MonoText>
+      {children}
+    </View>
   );
 }
 

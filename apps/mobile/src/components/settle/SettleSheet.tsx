@@ -40,6 +40,7 @@ import { useCurrentShift } from '../../api/shift';
 import { RewardCodeRow } from './RewardCodeRow';
 import { useTenantSettings } from '../../api/tenant';
 import { useHouseTabs, useCreateHouseTab } from '../../api/houseTabs';
+import { ExistingCreditHint } from '../houseTabs/ExistingCreditHint';
 import {
   useOrderPayments,
   useRecordPayment,
@@ -671,6 +672,13 @@ export function SettleSheet({
           // ever a step toward putting this bill on it.
           void doRecord('house_tab', created.id);
         }}
+        onPickExisting={(existing) => {
+          // The account already existed — charge it, exactly as tapping it in
+          // the picker would, instead of opening a duplicate.
+          setHouseTabId(existing.id);
+          setShowNewTab(false);
+          void doRecord('house_tab', existing.id);
+        }}
       />
 
       <ReclassifySheet target={swap} onClose={() => setSwap(null)} />
@@ -682,13 +690,16 @@ function NewHouseTabSheet({
   open,
   onClose,
   onCreated,
+  onPickExisting,
 }: {
   open: boolean;
   onClose: () => void;
   onCreated: (tab: HouseTab) => void;
+  onPickExisting: (tab: HouseTab) => void;
 }) {
   const theme = useTheme();
   const create = useCreateHouseTab();
+  const tabs = useHouseTabs();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
@@ -744,6 +755,16 @@ function NewHouseTabSheet({
           accessibilityLabel="new-house-tab-phone"
           keyboardType="phone-pad"
           style={fieldStyle(theme)}
+        />
+        <ExistingCreditHint
+          tabs={tabs.data ?? []}
+          name={name}
+          phone={phone}
+          mode="charge"
+          onPick={(t) => {
+            reset();
+            onPickExisting(t);
+          }}
         />
         <AppSheet.TextInput
           value={notes}

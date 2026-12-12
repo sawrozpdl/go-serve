@@ -209,11 +209,29 @@ export function FloorPage() {
         })}
       </div>
 
-      {/* Table-less serves. The "Takeaway" tile opens one; existing ones link to
-       * their tab, where the serve can be named, switched to delivery, or
-       * assigned to (merged into) a table. */}
+      {/* Table-less serves, named ones A→Z then unnamed oldest-first (see
+       * sortServesByName). The "Takeaway" tile opens one; existing ones link to
+       * their tab, where the serve can be named, switched to delivery,
+       * assigned to a table, or merged with another takeaway. */}
       <div className="floor-section">
-        <div className="floor-section-head">Takeaway &amp; walk-ins</div>
+        {/* The "New" button lives in the header so it is reachable without
+         * scrolling past a long takeaway list; the trailing tile stays as the
+         * in-grid affordance people already know. */}
+        <div className="floor-section-head floor-section-head--action">
+          <span className="floor-section-head__label">
+            Takeaway &amp; walk-ins{walkins.length > 0 && ` · ${walkins.length}`}
+          </span>
+          {canOpenTab && (
+            <button
+              type="button"
+              className="btn floor-section-add"
+              onClick={onUnknown}
+              title="Open a takeaway — a serve with no table"
+            >
+              <Plus size={13} strokeWidth={1.8} aria-hidden="true" /> New takeaway
+            </button>
+          )}
+        </div>
         <div className="floor-grid">
           {walkins.map((o) => {
             const s = deriveTabState(o);

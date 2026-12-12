@@ -1,48 +1,22 @@
 // Bucketing the open orders behind the Floor screen.
 //
-// FloorPage used to split them on `service_table_id` alone: anything without a
-// table fell into "walk-ins". A staff meal has no table BY CONSTRUCTION —
-// migration 0076 added a CHECK forbidding it one, because the whole point of
-// the feature is that feeding the team must not occupy a seat the cafe wanted
-// to sell. So every open staff meal landed in the walk-in grid and rendered
-// through `resolveTableLabel(o, 'Walk-in')` as an ordinary paying guest, with
-// the person's name already sitting unused on the row.
-//
-// The consequence is worse than cosmetic: a staff meal never becomes a sale, so
-// a tile that looks like a walk-in is a tile whose money will never arrive, and
-// nothing on the floor said so.
+// The logic lives in @cafe-mgmt/api-types so the web and mobile floors cannot
+// disagree about where a serve belongs or what order the takeaway list is in.
+// See bucketOpenOrders / sortServesByName there for the reasoning — in short,
+// a staff meal has no table by construction (0076) and used to land in the
+// walk-in grid looking like a paying guest whose money would never arrive.
 
+import {
+  bucketOpenOrders as bucket,
+  sortServesByName,
+  type FloorBuckets as Buckets,
+} from '@cafe-mgmt/api-types';
 import type { Order } from '@/lib/api';
 
-export type FloorBuckets = {
-  /** Open order per service_table_id, for the table grid. */
-  byTable: Map<string, Order>;
-  /** Table-less serves: takeaway and named walk-ins. */
-  walkins: Order[];
-  /** The table-less staff-meals tab. Never a sale. */
-  staffMeals: Order[];
-};
+export type FloorBuckets = Buckets<Order>;
 
 export function bucketOpenOrders(orders: readonly Order[]): FloorBuckets {
-  const byTable = new Map<string, Order>();
-  const walkins: Order[] = [];
-  const staffMeals: Order[] = [];
-
-  for (const o of orders) {
-    // A table always wins. The DB forbids a staff meal from holding one, but
-    // this function is also handed optimistic/offline rows that have not been
-    // through the constraint yet, and a tile that disappears from the table
-    // grid is a table the floor thinks is free.
-    if (o.service_table_id) {
-      byTable.set(o.service_table_id, o);
-      continue;
-    }
-    if (o.is_staff_meal) {
-      staffMeals.push(o);
-      continue;
-    }
-    walkins.push(o);
-  }
-
-  return { byTable, walkins, staffMeals };
+  return bucket(orders);
 }
+
+export { sortServesByName };

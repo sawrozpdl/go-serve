@@ -225,6 +225,26 @@ it('moves a tab, merging into the target table’s existing tab', async () => {
   ).toBe('free');
 });
 
+it('merges one takeaway into another, which keeps its name', async () => {
+  const a = await post<Order>('/v1/orders', { table_label: 'Ram' });
+  await post(`/v1/orders/${a.id}/items`, {
+    items: [{ id: 'mt-1', menu_item_id: ITEM_ID['Espresso'], qty: 1 }],
+  });
+  const b = await post<Order>('/v1/orders', { table_label: 'Sita' });
+  await post(`/v1/orders/${b.id}/items`, {
+    items: [{ id: 'mt-2', menu_item_id: ITEM_ID['Mocha'], qty: 1 }],
+  });
+
+  const moved = await post<{ order_id: string; merged: boolean }>(`/v1/orders/${a.id}/move`, {
+    merge_into_order_id: b.id,
+  });
+  expect(moved).toEqual({ order_id: b.id, merged: true });
+  const merged = await get<Order>(`/v1/orders/${b.id}`);
+  expect(merged.items).toHaveLength(2);
+  expect(merged.table_label).toBe('Sita');
+  expect((await get<Order>(`/v1/orders/${a.id}`)).status).toBe('cancelled');
+});
+
 it('rejects closing an empty tab, and cancels it instead', async () => {
   const order = await post<Order>('/v1/orders', { table_label: 'Empty' });
   expect((await expectRejection(post(`/v1/orders/${order.id}/close`))).code).toBe('empty_order');
