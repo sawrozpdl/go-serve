@@ -112,7 +112,7 @@ func (c *cafe) closeOrder(orderID string) {
 func (c *cafe) creditAccount(name string) string {
 	c.t.Helper()
 	var out struct{ ID string }
-	c.Manager.post("/v1/house-tabs", map[string]any{"name": name}).
+	c.Manager.post("/v1/house-tabs", map[string]any{"name": name, "contact_phone": "9812345678"}).
 		expect(http.StatusCreated).decode(&out)
 	return out.ID
 }

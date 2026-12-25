@@ -121,7 +121,8 @@ func TestMain(m *testing.M) {
 	}
 	// nil job runner: the e2e suite exercises the HTTP surface, and the
 	// /super/jobs endpoints answer 503 rather than panicking when it's absent.
-	router := httpx.NewRouter(cfg, logger, appPool, hub, store, (*mail.Mailer)(nil), nil)
+	// Likewise the bill reader (needs a model provider).
+	router := httpx.NewRouter(cfg, logger, appPool, hub, store, (*mail.Mailer)(nil), nil, nil)
 
 	srv = httptest.NewServer(router)
 	code := m.Run()
