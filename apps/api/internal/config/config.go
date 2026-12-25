@@ -56,10 +56,16 @@ type Config struct {
 	Mail      MailConfig
 	OTP       OTPConfig
 	RateLimit RateLimitConfig
-	Alert     AlertConfig
-	Jobs      JobsConfig
-	LLM       LLMConfig
-	BillRead  BillReadConfig
+	// TrustedIPHeader names the ONE header that carries the caller's address,
+	// e.g. "CF-Connecting-IP" when every request arrives through Cloudflare.
+	// Empty (the default) keeps the older behaviour of believing X-Forwarded-For
+	// and friends, which a caller can set to anything to dodge the per-IP limits.
+	// Only set it when nothing can reach the API without passing that proxy.
+	TrustedIPHeader string
+	Alert           AlertConfig
+	Jobs            JobsConfig
+	LLM             LLMConfig
+	BillRead        BillReadConfig
 	// PlatformAdminEmails bootstraps the site-wide super admins. Any user who
 	// logs in with an email in this allowlist is upserted into platform_admins,
 	// gaining access to the /super console. Comma-separated, case-insensitive.
@@ -307,6 +313,7 @@ func Load() (Config, error) {
 			PlayContactPerHour:   parseIntDefault(os.Getenv("RATE_LIMIT_PLAY_CONTACT_PER_HOUR"), 10),
 			PlayCodesPerIPDaily:  parseIntDefault(os.Getenv("RATE_LIMIT_PLAY_CODES_PER_IP_DAILY"), 25),
 		},
+		TrustedIPHeader:     strings.TrimSpace(os.Getenv("TRUSTED_IP_HEADER")),
 		PlatformAdminEmails: splitCSV(os.Getenv("PLATFORM_ADMIN_EMAILS")),
 		Alert: AlertConfig{
 			WebhookURL: os.Getenv("ALERT_WEBHOOK_URL"),

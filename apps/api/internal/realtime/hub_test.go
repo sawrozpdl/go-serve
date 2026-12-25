@@ -369,9 +369,5 @@ func TestTopicConstants(t *testing.T) {
 	}
 }
 
-// NOTE: The slow-client drop path (backpressure → disconnect) is not covered
-// here because it requires a real *websocket.Conn. The disconnect() and
-// runClient() lifecycle paths depend on the coder/websocket library's
-// net.Conn-backed type, which cannot be safely faked at the unit level.
-// That path is exercised by the existing integration test in
-// internal/api/public_ws_test.go.
+// The disconnect() and runClient() paths need a real *websocket.Conn; they are
+// covered in lifecycle_test.go.

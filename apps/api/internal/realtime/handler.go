@@ -3,8 +3,10 @@ package realtime
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -34,7 +36,11 @@ func Handler(pool *pgxpool.Pool, hub *Hub, allowedOrigins []string) http.Handler
 			http.Error(w, "ticket required (?ticket=...)", http.StatusUnauthorized)
 			return
 		}
-		userID, tenantID, err := auth.ConsumeWSTicket(r.Context(), pool, ticket)
+		// /ws is exempt from the router's request timeout (see NewRouter), so the
+		// database work before the upgrade carries its own.
+		authCtx, authCancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer authCancel()
+		userID, tenantID, err := auth.ConsumeWSTicket(authCtx, pool, ticket)
 		if err != nil {
 			if !errors.Is(err, auth.ErrRefreshInvalid) {
 				// A real (e.g. DB) error, not just a stale/used ticket.
@@ -46,7 +52,7 @@ func Handler(pool *pgxpool.Pool, hub *Hub, allowedOrigins []string) http.Handler
 
 		// 2. Re-verify membership (RLS-checked via short tx) — tickets are
 		// short-lived but a revoked membership must still be honored.
-		if !isActiveMember(r.Context(), pool, tenantID, userID) {
+		if !isActiveMember(authCtx, pool, tenantID, userID) {
 			http.Error(w, "not a member", http.StatusForbidden)
 			return
 		}
@@ -60,15 +66,12 @@ func Handler(pool *pgxpool.Pool, hub *Hub, allowedOrigins []string) http.Handler
 			return // websocket.Accept already wrote a 4xx
 		}
 
-		// 5. Subscribe to default topics + run.
+		// 5. Subscribe to default topics + run until the connection ends.
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		_ = hub.newClient(ctx, ws, tenantID, []Topic{TopicKitchen, TopicTables, TopicOrders, TopicFinance})
-
-		// Block until the connection closes (the lifecycle goroutine will
-		// finish first; we just wait for ctx.Done so the http.Handler
-		// doesn't return prematurely and tear down the conn).
-		<-ctx.Done()
+		life := maxSocketLife + rand.N(socketLifeJitter)
+		c := hub.newClient(ctx, ws, tenantID, []Topic{TopicKitchen, TopicTables, TopicOrders, TopicFinance}, life)
+		<-c.done
 	}
 }
 

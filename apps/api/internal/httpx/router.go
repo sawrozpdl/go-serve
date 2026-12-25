@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,8 +22,8 @@ import (
 	"github.com/pewssh/cafe-mgmt/api/internal/api/super"
 	"github.com/pewssh/cafe-mgmt/api/internal/appctx"
 	"github.com/pewssh/cafe-mgmt/api/internal/auth"
-	"github.com/pewssh/cafe-mgmt/api/internal/billread"
 	"github.com/pewssh/cafe-mgmt/api/internal/billing"
+	"github.com/pewssh/cafe-mgmt/api/internal/billread"
 	"github.com/pewssh/cafe-mgmt/api/internal/config"
 	"github.com/pewssh/cafe-mgmt/api/internal/db"
 	"github.com/pewssh/cafe-mgmt/api/internal/mail"
@@ -46,6 +47,23 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 	}
 }
 
+// timeoutExcept applies chi's request timeout to every path but the ones named.
+// A WebSocket lives inside its handler, so a request timeout on /ws is not a
+// safety net: it cuts every live screen off once per interval, and whatever is
+// broadcast before the client is back never reaches it.
+func timeoutExcept(d time.Duration, exempt ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		timed := middleware.Timeout(d)(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if slices.Contains(exempt, r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			timed.ServeHTTP(w, r)
+		})
+	}
+}
+
 func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *realtime.Hub, store storage.Storage, mailer *mail.Mailer, jobRunner super.JobRunner, billReader *billread.Client) http.Handler {
 	rbacRepo := rbac.NewRepo(pool, rbac.NewCache(4096))
 	// Bootstrap super-admin access: any user logging in with an allowlisted
@@ -54,10 +72,10 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	r.Use(realIP(cfg.TrustedIPHeader))
 	r.Use(slogRequest(logger))
 	r.Use(recoverer)
-	r.Use(middleware.Timeout(60 * time.Second))
+	r.Use(timeoutExcept(60*time.Second, "/ws"))
 	r.Use(SecurityHeaders(cfg.Env == "prod"))
 
 	// CORS runs BEFORE the rate limiters: a browser-fired preflight (OPTIONS)
@@ -131,6 +149,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 	r.Route("/public", func(r chi.Router) {
 		r.Use(middleware.Compress(5, "application/json"))
 		r.Use(requestTimeout(15 * time.Second))
+		r.Use(maxBody(anonymousBodyLimit))
 		// Tighter per-IP envelope than the global limit — an anonymous endpoint
 		// is the most scrape-able surface, and a guest loads the menu a handful
 		// of times at most.
@@ -180,6 +199,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 
 	// Auth routes — no tenant required.
 	r.Route("/auth", func(r chi.Router) {
+		r.Use(maxBody(anonymousBodyLimit))
 		googleEnabled := cfg.Google.IsConfigured()
 		devLoginEnabled := cfg.IsDev()
 		// Email-OTP needs a working mailer in prod. In dev we still mount

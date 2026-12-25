@@ -21,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
+	"github.com/pewssh/cafe-mgmt/api/internal/alert"
 	"github.com/pewssh/cafe-mgmt/api/internal/appctx"
 )
 
@@ -47,9 +48,30 @@ type client struct {
 	conn     *websocket.Conn
 	tenantID uuid.UUID
 	topics   map[Topic]struct{}
-	send     chan Event
-	closeCh  chan struct{}
+	// send is never closed. Broadcast sends to a snapshot of clients taken
+	// outside the lock, so a client can finish between the snapshot and the
+	// send; on a closed channel that send would panic. Unread events are simply
+	// garbage collected along with the client.
+	send chan Event
+	// closeCh asks the lifecycle goroutine to stop. Closed at most once, via
+	// closeOnce, because two broadcasts can find the same slow client.
+	closeCh   chan struct{}
+	closeOnce sync.Once
+	// done is closed once the client has fully finished (unsubscribed, conn
+	// closed). The HTTP handler waits on it.
+	done chan struct{}
 }
+
+// Why a socket is ended by us rather than by the client going away.
+const (
+	// maxSocketLife caps one connection. Membership is verified when a ticket
+	// is redeemed and never again on that socket, so the cap is what makes a
+	// removed member stop receiving events. Clients reconnect by themselves.
+	maxSocketLife = 15 * time.Minute
+	// socketLifeJitter spreads the reconnects of clients that connected
+	// together (a deploy drops everybody at the same moment).
+	socketLifeJitter = 2 * time.Minute
+)
 
 // Hub fans events out across clients. Goroutine-safe.
 type Hub struct {
@@ -130,7 +152,8 @@ func (h *Hub) Broadcast(tenantID uuid.UUID, ev Event) {
 		case c.send <- ev:
 		default:
 			// Slow client; close it. The reader/writer goroutines will exit.
-			h.logger.Warn("ws client backpressure, dropping", "tenant", tenantID)
+			alert.Fire(context.Background(), slog.LevelWarn, "ws.backpressure_drop", nil,
+				"tenant", tenantID, "topic", ev.Topic)
 			h.disconnect(c)
 		}
 	}
@@ -147,20 +170,20 @@ func (h *Hub) BroadcastAfterCommit(ctx context.Context, tenantID uuid.UUID, ev E
 	appctx.AfterCommit(ctx, func() { h.Broadcast(tenantID, ev) })
 }
 
+// disconnect asks a client to stop. Safe to call any number of times, from any
+// goroutine; it only signals, so a broadcast is never held up by a slow
+// client's close handshake.
 func (h *Hub) disconnect(c *client) {
-	select {
-	case <-c.closeCh:
-		return
-	default:
-		close(c.closeCh)
-	}
-	_ = c.conn.Close(websocket.StatusPolicyViolation, "slow consumer")
+	c.closeOnce.Do(func() { close(c.closeCh) })
 }
 
 // runClient owns one connection's read+write goroutines until close.
-func (h *Hub) runClient(ctx context.Context, c *client) {
+func (h *Hub) runClient(ctx context.Context, c *client, life time.Duration) {
+	// Deferred calls run last-in first-out: stop receiving events, release the
+	// connection (which also ends the reader goroutine), then report done.
+	defer close(c.done)
+	defer func() { _ = c.conn.CloseNow() }()
 	defer h.unsubscribeAll(c)
-	defer close(c.send)
 
 	// Reader goroutine — we don't expect messages from the client right
 	// now, but reading drains the connection so close frames arrive.
@@ -177,6 +200,8 @@ func (h *Hub) runClient(ctx context.Context, c *client) {
 	// Writer loop.
 	pingTicker := time.NewTicker(25 * time.Second)
 	defer pingTicker.Stop()
+	lifeTimer := time.NewTimer(life)
+	defer lifeTimer.Stop()
 
 	writeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -184,6 +209,12 @@ func (h *Hub) runClient(ctx context.Context, c *client) {
 	for {
 		select {
 		case <-c.closeCh:
+			h.unsubscribeAll(c) // the close handshake can take seconds
+			_ = c.conn.Close(websocket.StatusPolicyViolation, "slow consumer")
+			return
+		case <-lifeTimer.C:
+			h.unsubscribeAll(c)
+			_ = c.conn.Close(websocket.StatusServiceRestart, "reconnect")
 			return
 		case <-readDone:
 			return
@@ -194,10 +225,7 @@ func (h *Hub) runClient(ctx context.Context, c *client) {
 			if err != nil {
 				return
 			}
-		case ev, ok := <-c.send:
-			if !ok {
-				return
-			}
+		case ev := <-c.send:
 			b, err := json.Marshal(ev)
 			if err != nil {
 				continue
@@ -217,17 +245,22 @@ func (h *Hub) runClient(ctx context.Context, c *client) {
 
 // newClient constructs a client and starts its lifecycle goroutine. The
 // caller should add it to topics before/after calling this — both are safe.
-func (h *Hub) newClient(ctx context.Context, conn *websocket.Conn, tenantID uuid.UUID, topics []Topic) *client {
+//
+// The caller must wait on the returned client's done channel: once a connection
+// is hijacked, net/http no longer cancels the request context when the peer
+// goes away, so nothing else says the client has left.
+func (h *Hub) newClient(ctx context.Context, conn *websocket.Conn, tenantID uuid.UUID, topics []Topic, life time.Duration) *client {
 	c := &client{
 		conn:     conn,
 		tenantID: tenantID,
 		topics:   make(map[Topic]struct{}, len(topics)),
 		send:     make(chan Event, 32),
 		closeCh:  make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 	for _, t := range topics {
 		h.subscribe(c, t)
 	}
-	go h.runClient(ctx, c)
+	go h.runClient(ctx, c, life)
 	return c
 }
