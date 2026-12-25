@@ -24,6 +24,9 @@ export const qk = {
   orderAdjustments: (slug: string, orderId: string) => ['order-adjustments', slug, orderId] as const,
   houseTabs: (slug: string) => ['house-tabs', slug] as const,
   houseTab: (slug: string, id: string) => ['house-tab', slug, id] as const,
+  /** Rooms and guests (0110). Prefix; 'rooms' | 'active' follow. */
+  stays: (slug: string) => ['stays', slug] as const,
+  stay: (slug: string, id: string) => ['stay', slug, id] as const,
   kitchenTickets: (slug: string) => ['kitchen-tickets', slug] as const,
   currentShift: (slug: string) => ['current-shift', slug] as const,
   inventory: (slug: string) => ['inventory', slug] as const,

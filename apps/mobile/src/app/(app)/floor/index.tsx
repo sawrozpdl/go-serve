@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { haptics } from '@/lib/haptics';
 import { Armchair, Plus, UtensilsCrossed } from 'lucide-react-native';
-import { bucketOpenOrders, type Order, type ServiceTable } from '@cafe-mgmt/api-types';
+import { bucketOpenOrders, roomLabel, type Order, type ServiceTable, type Stay } from '@cafe-mgmt/api-types';
 import { AppText, MonoText } from '@/components/ui/Text';
 import { Fab } from '@/components/ui/Fab';
 import { Section } from '@/components/ui/Section';
@@ -30,10 +30,12 @@ import { useTheme } from '@/theme';
 import { useLayout } from '@/lib/layout';
 import { useServiceTables, useSweepTable } from '@/api/tables';
 import { useOrders } from '@/api/orders';
+import { useStays } from '@/api/stays';
+import { RoomTile } from '@/components/stays/RoomTile';
 import { useMe } from '@/api/auth';
 import { useTenantStore } from '@/stores/tenant';
 import { useConnectivity } from '@/stores/connectivity';
-import { clearDraft, startDraft, startStaffMealDraft } from '@/stores/draftCart';
+import { clearDraft, startDraft, startStaffMealDraft, startStayDraft } from '@/stores/draftCart';
 import { can } from '@/auth/permissions';
 import { errorText } from '@/lib/errorText';
 
@@ -45,6 +47,7 @@ export default function Floor() {
   const me = useMe();
   const tables = useServiceTables();
   const orders = useOrders('open');
+  const stays = useStays();
   const sweep = useSweepTable();
   const cafeName = useTenantStore((s) => s.active?.name);
   const offline = useConnectivity((s) => s.mode === 'offline');
@@ -57,10 +60,16 @@ export default function Floor() {
   // Shared with web: a table always wins; a staff meal gets its own section
   // rather than sitting with the takeaways looking like a paying guest; and the
   // takeaways come named-A→Z, then unnamed oldest-first.
-  const { byTable, walkins: walkIns, staffMeals } = useMemo(
+  const { byTable, walkins: takeaways, staffMeals, byStay } = useMemo(
     () => bucketOpenOrders(orders.data ?? []),
     [orders.data],
   );
+  // A room's tab whose room this person can't see (role, or Stays switched off)
+  // still has to be somewhere, or an open bill disappears.
+  const walkIns = useMemo(() => {
+    const seen = new Set((stays.data ?? []).map((s) => s.id));
+    return [...takeaways, ...[...byStay.values()].filter((o) => !seen.has(o.stay_id!))];
+  }, [takeaways, byStay, stays.data]);
 
   // One handler for the FAB and the section's "+ New".
   // (PressableScale already fires the selection haptic for the FAB.)
@@ -95,6 +104,7 @@ export default function Floor() {
   const refresh = () => {
     void tables.refetch();
     void orders.refetch();
+    if (stays.data) void stays.refetch();
   };
 
   // These three are handed to every tile/card, so they must keep a stable
@@ -116,6 +126,22 @@ export default function Floor() {
       }
     },
     [byTable, canCreate, router],
+  );
+
+  // Same as a table: join the room's running tab, or start a draft for it.
+  const openRoom = useCallback(
+    (s: Stay) => {
+      haptics.selection();
+      const existing = byStay.get(s.id);
+      if (existing) {
+        clearDraft();
+        router.push({ pathname: '/floor/[orderId]', params: { orderId: existing.id } });
+      } else if (canCreate) {
+        startStayDraft(s.id, roomLabel(s));
+        router.push({ pathname: '/floor/[orderId]/menu', params: { orderId: 'new' } });
+      }
+    },
+    [byStay, canCreate, router],
   );
 
   const sweepTable = useCallback(
@@ -278,6 +304,16 @@ export default function Floor() {
                 No takeaway open.
               </AppText>
             )}
+          </Section>
+        ) : null}
+
+        {(stays.data ?? []).length > 0 ? (
+          <Section title="Rooms" count={stays.data!.length} style={{ marginTop: theme.spacing[6] }}>
+            <Grid columns={cols} testID="rooms-grid">
+              {stays.data!.map((s) => (
+                <RoomTile key={s.id} stay={s} order={byStay.get(s.id)} onPress={openRoom} canCreate={canCreate} />
+              ))}
+            </Grid>
           </Section>
         ) : null}
 

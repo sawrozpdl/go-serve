@@ -1,10 +1,11 @@
 import { useNavigate } from 'react-router-dom';
-import { Users, Sparkles, LayoutGrid, Armchair, Plus, HelpCircle, UtensilsCrossed } from 'lucide-react';
+import { Users, Sparkles, LayoutGrid, Armchair, Plus, HelpCircle, UtensilsCrossed, BedDouble } from 'lucide-react';
 
 import {
   useServiceTables,
   useOrders,
   useUpdateServiceTable,
+  useStays,
   deriveTabState,
   resolveServeLabel,
   type ServiceTable,
@@ -18,6 +19,7 @@ import { IconGlyph } from '@/components/IconPicker';
 import { PageShell } from '@/components/PageShell';
 import { timeAgo } from '@/lib/dates';
 import { bucketOpenOrders } from '@/lib/floor';
+import { roomLabel, roomTitle } from '@cafe-mgmt/api-types';
 import { toast } from '@/lib/toast';
 import { usePermissions } from '@/lib/permissions';
 
@@ -25,6 +27,7 @@ export function FloorPage() {
   const tables = useServiceTables();
   const orders = useOrders('open');
   const updateTable = useUpdateServiceTable();
+  const stays = useStays();
   const nav = useNavigate();
   const { can } = usePermissions();
   const canOpenTab = can('order:create'); // open a new tab on a table / walk-in
@@ -35,7 +38,11 @@ export function FloorPage() {
   // staff meal has no table (0076 forbids it one), so bucketing on
   // service_table_id alone used to drop it into the walk-in grid where it
   // rendered as an ordinary paying guest. See lib/floor.ts.
-  const { byTable: openByTable, walkins, staffMeals } = bucketOpenOrders(orders.data ?? []);
+  const { byTable: openByTable, walkins: takeaways, staffMeals, byStay } = bucketOpenOrders(orders.data ?? []);
+  // A room's tab whose room this person can't see (role, or Stays switched off)
+  // still has to be somewhere, or an open bill disappears.
+  const seenStays = new Set((stays.data ?? []).map((s) => s.id));
+  const walkins = [...takeaways, ...[...byStay.values()].filter((o) => !seenStays.has(o.stay_id!))];
 
   // Open a draft tab with no table — for a customer who orders before deciding
   // where to sit. No order row is created yet; the first item added persists it.
@@ -281,6 +288,60 @@ export function FloorPage() {
           )}
         </div>
       </div>
+
+      {/* Occupied rooms (cafés with Stays on). Tapping one joins the room's
+       * running tab or starts a draft for it, exactly like a table. */}
+      {(stays.data ?? []).length > 0 && (
+        <div className="floor-section">
+          <div className="floor-section-head">Rooms · {stays.data!.length} occupied</div>
+          <div className="floor-grid">
+            {stays.data!.map((s) => {
+              const order = byStay.get(s.id);
+              const state = order && deriveTabState(order);
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`floor-tile ${order ? 'occupied' : 'free'}`}
+                  disabled={!order && !canOpenTab}
+                  onClick={() =>
+                    order
+                      ? nav(`/admin/floor/${order.id}`)
+                      : nav('/admin/floor/new', { state: { stayId: s.id, stayLabel: roomLabel(s) } })
+                  }
+                >
+                  <div className="ft-head">
+                    <span className="ft-name">
+                      <span className="ft-icon" aria-hidden>
+                        <BedDouble size={16} strokeWidth={1.5} />
+                      </span>
+                      <span className="ft-name__text" title={roomTitle(s.room_name)}>{roomTitle(s.room_name)}</span>
+                    </span>
+                  </div>
+                  <div className="ft-body">
+                    {order ? (
+                      <>
+                        <div className="ft-amt">{formatNPR(order.live_subtotal_cents)}</div>
+                        <div className="ft-meta">
+                          {order.items_total} items · {timeAgo(order.opened_at)}
+                        </div>
+                        {state && (
+                          <div className={`ft-state ft-state--${state.tone}`} title={state.hint}>
+                            {state.label}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="ft-cta">Order to room</div>
+                    )}
+                  </div>
+                  <div className="ft-area">{s.guest_name}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Open staff meals, on their own and plainly labelled. These used to be
        * indistinguishable from walk-ins: same tile, same amber amount, titled

@@ -23,6 +23,8 @@ type DraftCartState = {
    *  never attributed to a person (0085). Never combined with a table: a staff
    *  meal does not occupy one. */
   staffMeal: boolean;
+  /** Set when the food is for an occupied room; `label` then names the guest. */
+  stayId: string | null;
   items: OrderItemRow[];
   /** The server tab this draft opened, when its lines were then refused. Kept so
    *  a second try fills that tab instead of opening another. */
@@ -33,6 +35,8 @@ type DraftCartState = {
   startDraft: (tableId: string | null, tableName: string | null) => void;
   /** Begin a fresh staff-meal draft, discarding any prior unsent draft. */
   startStaffMealDraft: () => void;
+  /** Begin a fresh draft for an occupied room. */
+  startStayDraft: (stayId: string, label: string) => void;
   /** Replace the line list (pass an updater over the current items). */
   setItems: (updater: (items: OrderItemRow[]) => OrderItemRow[]) => void;
   /** Name (or clear the name of) the draft tab. */
@@ -46,24 +50,30 @@ export const useDraftCart = create<DraftCartState>((set) => ({
   tableName: null,
   label: '',
   staffMeal: false,
+  stayId: null,
   items: [],
   openedId: null,
   setOpenedId: (openedId) => set({ openedId }),
   startDraft: (tableId, tableName) =>
-    set({ tableId, tableName, label: '', staffMeal: false, items: [], openedId: null }),
+    set({ tableId, tableName, label: '', staffMeal: false, stayId: null, items: [], openedId: null }),
+  startStayDraft: (stayId, label) =>
+    set({ tableId: null, tableName: null, label, staffMeal: false, stayId, items: [], openedId: null }),
   // Matches the label OpenOrder writes, so the draft reads the same as the tab
   // it becomes.
   startStaffMealDraft: () =>
-    set({ tableId: null, tableName: null, label: 'Staff meals', staffMeal: true, items: [], openedId: null }),
+    set({ tableId: null, tableName: null, label: 'Staff meals', staffMeal: true, stayId: null, items: [], openedId: null }),
   setItems: (updater) => set((s) => ({ items: updater(s.items) })),
   setLabel: (label) => set({ label }),
   clear: () =>
-    set({ tableId: null, tableName: null, label: '', staffMeal: false, items: [], openedId: null }),
+    set({ tableId: null, tableName: null, label: '', staffMeal: false, stayId: null, items: [], openedId: null }),
 }));
 
 /** Non-React accessor for the floor entry points (outside the component tree). */
 export const startDraft = (tableId: string | null, tableName: string | null): void =>
   useDraftCart.getState().startDraft(tableId, tableName);
+
+export const startStayDraft = (stayId: string, label: string): void =>
+  useDraftCart.getState().startStayDraft(stayId, label);
 
 export const startStaffMealDraft = (): void => useDraftCart.getState().startStaffMealDraft();
 

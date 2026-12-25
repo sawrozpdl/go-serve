@@ -66,6 +66,8 @@ describe('mapEventToInvalidations', () => {
     expect(keys({ topic: 'orders', action: 'order.payment.recorded', ref: { order_id: 'o1' } })).toEqual([
       'orders',
       'order|sahan|o1',
+      'stays|sahan',
+      'stay|sahan',
       'order-payments|sahan|o1',
       'order-quote|sahan|o1',
       'current-shift|sahan',
@@ -108,6 +110,8 @@ describe('pollInvalidations', () => {
       'tables|sahan',
       'orders',
       'order',
+      'stays|sahan',
+      'stay|sahan',
     ]);
   });
 });

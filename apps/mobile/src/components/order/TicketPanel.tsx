@@ -58,7 +58,9 @@ export function TicketPanel({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { order, items, pending, sent, tableLabel } = ctrl;
-  const isWalkIn = !order.service_table_id;
+  // A room's tab is named after its guest and stays with the room.
+  const isRoom = !!order.stay_id;
+  const isWalkIn = !order.service_table_id && !isRoom;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.colors.bg }, style]}>
@@ -99,7 +101,7 @@ export function TicketPanel({
               (not hidden) while offline, since there's no offline queue path.
               Never on a staff meal: it may not hold a table (0076) nor merge
               with a paying tab (the API refuses), so there is nothing to offer. */}
-          {ctrl.canMove && onMove && ctrl.orderId && !ctrl.isStaffMeal ? (
+          {ctrl.canMove && onMove && ctrl.orderId && !ctrl.isStaffMeal && !isRoom ? (
             <Pressable
               onPress={onMove}
               disabled={ctrl.offline}

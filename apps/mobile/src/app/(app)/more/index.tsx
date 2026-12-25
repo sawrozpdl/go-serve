@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { ToggleRow } from '@/components/ui/Field';
 import { useTheme, useThemeContext, type ThemePreference } from '@/theme';
 import { useMe, useLogout } from '@/api/auth';
-import { can } from '@/auth/permissions';
+import { can, hasFeature } from '@/auth/permissions';
 import { useTenantStore } from '@/stores/tenant';
 import { useAuthStore } from '@/stores/auth';
 import { exitDemo } from '@/demo/session';
@@ -47,6 +47,7 @@ export default function More() {
   // alone no longer puts anything in the Finance group.
   const showFinance = canShift || canExpenses || canHouseTabs;
 
+  const canStays = can(me.data, 'stay:read') && hasFeature(me.data, 'stays');
   const canTeam = can(me.data, 'member:read');
 
   const ops = useOfflineQueue((s) => s.ops);
@@ -116,6 +117,13 @@ export default function More() {
             {canShift ? <Row label="Cash drawer" hint="Open / close shift, cash drops" onPress={() => router.push('/more/shift')} /> : null}
             {canExpenses ? <Row label="Expenses" hint="Record + review spending" onPress={() => router.push('/more/expenses')} /> : null}
             {canHouseTabs ? <Row label="Credit" hint="Customer credit accounts, settle balances" onPress={() => router.push('/more/house-tabs')} /> : null}
+          </View>
+        ) : null}
+
+        {canStays ? (
+          <View style={{ gap: theme.spacing[2] }}>
+            <AppText variant="label">Rooms</AppText>
+            <Row label="Stays" hint="Guests, nights, one bill at checkout" onPress={() => router.push('/more/stays')} />
           </View>
         ) : null}
 

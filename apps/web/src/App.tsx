@@ -37,6 +37,7 @@ import { EngageResultsPage } from '@/pages/admin/engage/EngageResultsPage';
 import { ContactsPage } from '@/pages/admin/engage/ContactsPage';
 import { ReportsLayout } from '@/pages/admin/ReportsLayout';
 import { HouseTabsPage } from '@/pages/admin/HouseTabsPage';
+import { StaysPage } from '@/pages/admin/StaysPage';
 import { AccountsPage } from '@/pages/admin/AccountsPage';
 import { OwnersPage } from '@/pages/admin/OwnersPage';
 import { ActivityPage } from '@/pages/admin/ActivityPage';
@@ -185,6 +186,7 @@ export function App() {
         <Route path="roles" element={<Navigate to="/admin/people/roles" replace />} />
         <Route path="inventory" element={<RequirePermission perm="inventory:read"><InventoryPage /></RequirePermission>} />
         <Route path="expenses" element={<RequirePermission perm="expense:read"><ExpensesPage /></RequirePermission>} />
+        <Route path="stays" element={<RequirePermission perm="stay:read"><StaysPage /></RequirePermission>} />
         <Route path="house-tabs" element={<RequirePermission perm="house_tab:read"><HouseTabsPage /></RequirePermission>} />
         <Route path="accounts" element={<RequirePermission anyOf={['finance:read', 'transfer:read']}><AccountsPage /></RequirePermission>} />
         <Route path="owners" element={<RequirePermission perm="finance:read"><OwnersPage /></RequirePermission>} />

@@ -27,7 +27,11 @@ export function MoveTableSheet({ ctrl }: { ctrl: OrderController }) {
   const selfName = resolveServeLabel(self);
   const isTakeaway = !self.service_table_id;
   const others = (ctrl.tables.data ?? []).filter((t) => t.id !== self.service_table_id);
-  const otherTakeaways = ctrl.openWalkIns.filter((o) => o.id !== ctrl.orderId);
+  // A guest who ate downstairs: their table's bill can join their room's tab.
+  const otherTakeaways = [
+    ...ctrl.openWalkIns.filter((o) => o.id !== ctrl.orderId),
+    ...ctrl.openByStay.values(),
+  ];
   // The server refuses to merge a tab that already took money (moving payments
   // is a settlement, not a move). Say so on the row instead of after the tap.
   const hasPayments = (self.paid_cents ?? 0) > 0;
@@ -49,7 +53,15 @@ export function MoveTableSheet({ ctrl }: { ctrl: OrderController }) {
 
   const takeawayGroup =
     otherTakeaways.length > 0 ? (
-      <Group label={isTakeaway ? 'Merge with another takeaway' : 'Merge into a takeaway'}>
+      <Group 
+        label={
+          ctrl.openByStay.size > 0
+            ? 'Merge into a takeaway or room'
+            : isTakeaway
+              ? 'Merge with another takeaway'
+              : 'Merge into a takeaway'
+        }
+      >
         {otherTakeaways.map((o) => {
           const label = resolveServeLabel(o);
           return (

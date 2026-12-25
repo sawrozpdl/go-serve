@@ -140,7 +140,7 @@ export function useOrderController() {
   // already has a tab running as a merge instead of a plain transfer — plus
   // the open takeaways (sorted by name, staff meals excluded), which are merge
   // targets in their own right: a takeaway has no table to name.
-  const { byTable: openByTable, walkins: openWalkIns } = bucketOpenOrders(openOrders.data ?? []);
+  const { byTable: openByTable, walkins: openWalkIns, byStay: openByStay } = bucketOpenOrders(openOrders.data ?? []);
 
   const [confirmSend, setConfirmSend] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -167,6 +167,7 @@ export function useOrderController() {
   const draftTableName = useDraftCart((s) => s.tableName);
   const draftLabel = useDraftCart((s) => s.label);
   const draftStaffMeal = useDraftCart((s) => s.staffMeal);
+  const draftStayId = useDraftCart((s) => s.stayId);
   const setDraftItems = useDraftCart((s) => s.setItems);
   const setDraftLabel = useDraftCart((s) => s.setLabel);
   const clearDraft = useDraftCart((s) => s.clear);
@@ -180,10 +181,11 @@ export function useOrderController() {
         service_table_name: draftTableName ?? params.tableName ?? null,
         table_label: draftLabel,
         is_staff_meal: draftStaffMeal,
+        stay_id: draftStayId,
         // Mirrors what the server writes on first persist (0081): seated or a
         // staff meal is dine-in, a loose tab is a takeaway.
         order_type:
-          (draftTableId ?? params.tableId) || draftStaffMeal ? 'dine_in' : 'takeaway',
+          (draftTableId ?? params.tableId) || draftStaffMeal || draftStayId ? 'dine_in' : 'takeaway',
         status: 'open',
         opened_by_user_id: '',
         opened_at: new Date().toISOString(),
@@ -208,6 +210,7 @@ export function useOrderController() {
       draftTableId,
       draftTableName,
       draftStaffMeal,
+      draftStayId,
       params.tableId,
       params.tableName,
     ],
@@ -289,7 +292,8 @@ export function useOrderController() {
         service_table_id: draftTableId ?? params.tableId ?? null,
         // A name given while the tab was still a draft is part of the order
         // from birth — no follow-up rename call to lose.
-        table_label: draftLabel || undefined,
+        table_label: draftStayId ? undefined : draftLabel || undefined,
+        stay_id: draftStayId ?? undefined,
         staff_meal: draftStaffMeal || undefined,
       })
       .then((o) => {
@@ -302,7 +306,7 @@ export function useOrderController() {
         ensureRef.current = null;
       });
     return ensureRef.current;
-  }, [orderId, openOrder, setOpenedId, draftTableId, draftLabel, draftStaffMeal, params.tableId]);
+  }, [orderId, openOrder, setOpenedId, draftTableId, draftLabel, draftStaffMeal, draftStayId, params.tableId]);
 
   // A staff meal takes no money, so there is nothing to settle — opening the
   // payment sheet would only lead to a refusal from the API. It closes to its
@@ -825,6 +829,7 @@ export function useOrderController() {
     tables,
     openByTable,
     openWalkIns,
+    openByStay,
     // handlers
     addMenuItem,
     // What the menu grid should call on tap: opens the add-on picker for items

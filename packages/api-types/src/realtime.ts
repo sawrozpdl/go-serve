@@ -36,7 +36,8 @@ export function mapEventToInvalidations(ev: WSEvent, slug: string): Invalidation
       return [['kitchen-tickets', slug]];
     case 'tables':
       // Floor view also reads orders to overlay tab amounts.
-      return [['tables', slug], ['orders']];
+      // A check-in or checkout arrives here too: rooms are part of the floor.
+      return [['tables', slug], ['orders'], ...(ev.action.startsWith('stay.') ? stayKeys(slug) : [])];
     case 'orders': {
       const keys: InvalidationKey[] = [['orders']];
       const orderID = ev.ref?.order_id;
@@ -58,6 +59,8 @@ export function mapEventToInvalidations(ev: WSEvent, slug: string): Invalidation
         keys.push(['order-adjustments', slug, orderID]);
       }
       if (ev.action === 'order.closed') keys.push(['order-history', slug]);
+      // A meal charged to a room changes what that guest owes.
+      if (ev.action === 'order.closed' || ev.action.startsWith('order.payment.')) keys.push(...stayKeys(slug));
       // Payment events move drawer money — refresh the payment list, quote, and
       // the shift's live expected-cash on other devices.
       if (ev.action.startsWith('order.payment.')) {
@@ -77,6 +80,10 @@ export function mapEventToInvalidations(ev: WSEvent, slug: string): Invalidation
   }
 }
 
+/** Rooms and guests' bills. Cafés without rooms have no such query, so this
+ * costs them nothing. */
+const stayKeys = (slug: string): InvalidationKey[] => [['stays', slug], ['stay', slug]];
+
 /** What to refresh when a socket comes BACK. Events are not replayed, so anything
  * that changed while it was down was never announced: a ticket sent in that gap
  * would otherwise sit unseen until something else touched the kitchen screen. */
@@ -93,5 +100,5 @@ export function reconnectInvalidations(slug: string): InvalidationKey[] {
 /** The query families the HTTP-poll fallback refreshes when the socket is down
  * (mirrors web's `pollAll`). */
 export function pollInvalidations(slug: string): InvalidationKey[] {
-  return [['kitchen-tickets', slug], ['tables', slug], ['orders'], ['order']];
+  return [['kitchen-tickets', slug], ['tables', slug], ['orders'], ['order'], ...stayKeys(slug)];
 }

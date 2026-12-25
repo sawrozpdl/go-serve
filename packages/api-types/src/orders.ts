@@ -81,6 +81,9 @@ export type Order = {
   is_staff_meal?: boolean;
   /** Fulfilment channel. Independent of service_table_id — see 0081. */
   order_type: OrderType;
+  /** Set on food ordered to a guest's room, with the account to charge (0110). */
+  stay_id?: string | null;
+  stay_house_tab_id?: string | null;
   status: OrderStatus;
   opened_by_user_id: string;
   opened_at: string;
@@ -196,6 +199,8 @@ export type FloorBuckets<T> = {
   walkins: T[];
   /** The table-less staff-meals tab. Never a sale. */
   staffMeals: T[];
+  /** Food going to guests' rooms, by stay_id. */
+  byStay: Map<string, T>;
 };
 
 /**
@@ -211,6 +216,7 @@ export function bucketOpenOrders<
   T extends {
     service_table_id?: string | null;
     is_staff_meal?: boolean;
+    stay_id?: string | null;
     table_label?: string | null;
     opened_at: string;
   },
@@ -218,6 +224,7 @@ export function bucketOpenOrders<
   const byTable = new Map<string, T>();
   const walkins: T[] = [];
   const staffMeals: T[] = [];
+  const byStay = new Map<string, T>();
 
   for (const o of orders) {
     // A table always wins. The DB forbids a staff meal from holding one, but
@@ -232,10 +239,14 @@ export function bucketOpenOrders<
       staffMeals.push(o);
       continue;
     }
+    if (o.stay_id) {
+      byStay.set(o.stay_id, o);
+      continue;
+    }
     walkins.push(o);
   }
 
-  return { byTable, walkins: sortServesByName(walkins), staffMeals };
+  return { byTable, walkins: sortServesByName(walkins), staffMeals, byStay };
 }
 
 export type TabState = {

@@ -4,6 +4,7 @@ import {
   ChefHat,
   ScrollText,
   Banknote,
+  BedDouble,
   Coffee,
   LayoutGrid,
   Store,
@@ -73,6 +74,14 @@ export const NAV_SECTIONS: NavGroup[] = [
         icon: ClipboardList,
         description: 'Open tabs and the live service floor.',
         perm: 'order:read',
+      },
+      {
+        to: '/admin/stays',
+        label: 'Stays',
+        icon: BedDouble,
+        description: 'Rooms, guests, and one bill at checkout.',
+        perm: 'stay:read',
+        feature: 'stays',
       },
       {
         to: '/admin/kitchen',

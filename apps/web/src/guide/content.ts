@@ -14,6 +14,7 @@ import { floor } from './topics/floor';
 import { kitchen } from './topics/kitchen';
 import { settle } from './topics/settle';
 import { credit } from './topics/credit';
+import { stays } from './topics/stays';
 import { shifts } from './topics/shifts';
 import { offline } from './topics/offline';
 import { menu } from './topics/menu';
@@ -53,6 +54,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
   kitchen,
   settle,
   credit,
+  stays,
   shifts,
   offline,
 

@@ -151,6 +151,10 @@ import type {
   HouseTabCharge,
   HouseTabDetail,
   HouseTabSettlement,
+  Stay,
+  StayDetail,
+  StayInput,
+  StayRoom,
   InventoryItem,
   InventoryKind,
   Invite,
@@ -396,6 +400,10 @@ export type {
   HouseTabCharge,
   HouseTabDetail,
   HouseTabSettlement,
+  Stay,
+  StayDetail,
+  StayInput,
+  StayRoom,
   InventoryItem,
   InventoryKind,
   Invite,
@@ -1718,7 +1726,7 @@ export function useOpenOrder() {
   return useMutation<
     Order,
     ApiError,
-    { service_table_id?: string; table_label?: string; notes?: string; staff_meal?: boolean }
+    { service_table_id?: string; table_label?: string; notes?: string; staff_meal?: boolean; stay_id?: string }
   >({
     mutationFn: (body) => request('POST', '/v1/orders', { tenantSlug: slug!, body }),
     onSuccess: () => {
@@ -3492,6 +3500,112 @@ export function useRemoveMember() {
 
 
 
+
+// ---------------------------------------------------------------------------
+// Stays (rooms and guests)
+// ---------------------------------------------------------------------------
+
+/** True when this café runs rooms and this member may see them. Every stays
+ *  query is gated on it, so a café without rooms never asks. */
+export function useHasStays(): boolean {
+  const me = useMe();
+  return hasFeature(me.data, 'stays') && can(me.data, 'stay:read');
+}
+
+export function useStayRooms() {
+  const { slug } = useTenant();
+  const on = useHasStays();
+  return useQuery<StayRoom[], ApiError>({
+    queryKey: ['stays', slug, 'rooms'],
+    enabled: !!slug && on,
+    queryFn: () =>
+      request<ListResp<'rooms', StayRoom>>('GET', '/v1/stays/rooms', { tenantSlug: slug! }).then((r) => r.rooms),
+  });
+}
+
+export function useStays(status: 'active' | 'past' = 'active', enabled = true) {
+  const { slug } = useTenant();
+  const on = useHasStays();
+  return useQuery<Stay[], ApiError>({
+    queryKey: ['stays', slug, status],
+    enabled: !!slug && on && enabled,
+    queryFn: () =>
+      request<ListResp<'stays', Stay>>('GET', `/v1/stays?status=${status}`, { tenantSlug: slug! }).then((r) => r.stays),
+  });
+}
+
+/** One guest's whole bill. `nights` prices adding that many; leave it out for
+ *  the nights not charged yet. */
+export function useStay(id: string | null, nights?: number) {
+  const { slug } = useTenant();
+  return useQuery<StayDetail, ApiError>({
+    queryKey: ['stay', slug, id, nights ?? 0],
+    enabled: !!slug && !!id,
+    placeholderData: (prev) => (prev?.id === id ? prev : undefined),
+    queryFn: () =>
+      request<StayDetail>('GET', `/v1/stays/${id}${nights ? `?nights=${nights}` : ''}`, { tenantSlug: slug! }),
+  });
+}
+
+function useStayMutation<V, R = StayDetail>(
+  build: (v: V) => { method: 'POST' | 'PATCH' | 'DELETE'; path: string; body?: unknown },
+) {
+  const { slug } = useTenant();
+  const qc = useQueryClient();
+  return useMutation<R, ApiError, V>({
+    mutationFn: (v) => {
+      const { method, path, body } = build(v);
+      return request<R>(method, `/v1/stays${path}`, { tenantSlug: slug!, body });
+    },
+    // A stay touches the floor, the drawer, credit and the day's sales. On a
+    // refusal too: "the bill changed" is only useful with the new bill on screen.
+    onSettled: () => {
+      for (const key of ['stays', 'stay', 'orders', 'order-history', 'house-tabs', 'house-tab', 'current-shift',
+        'accounts-balances', 'cafe-balance', 'reports-dashboard']) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
+type RoomInput = { name?: string; room_type?: string; rate_cents?: number; sort?: number };
+export const useSaveStayRoom = () =>
+  useStayMutation<RoomInput & { id?: string }, StayRoom>(({ id, ...body }) =>
+    id ? { method: 'PATCH', path: `/rooms/${id}`, body } : { method: 'POST', path: '/rooms', body },
+  );
+export const useDeleteStayRoom = () =>
+  useStayMutation<string, void>((id) => ({ method: 'DELETE', path: `/rooms/${id}` }));
+export const useCheckIn = () =>
+  useStayMutation<StayInput>((body) => ({ method: 'POST', path: '', body }));
+export const useUpdateStay = () =>
+  useStayMutation<StayInput & { id: string }>(({ id, ...body }) => ({ method: 'PATCH', path: `/${id}`, body }));
+export const useCancelStay = () =>
+  useStayMutation<string, void>((id) => ({ method: 'POST', path: `/${id}/cancel` }));
+export const useAddNights = () =>
+  useStayMutation<{ id: string; nights: number; already_charged: number }>(({ id, ...body }) => ({
+    method: 'POST', path: `/${id}/nights`, body,
+  }));
+export const useRemoveNights = () =>
+  useStayMutation<{ id: string; orderId: string }>(({ id, orderId }) => ({
+    method: 'DELETE', path: `/${id}/nights/${orderId}`,
+  }));
+export const useStayPayment = () =>
+  useStayMutation<{ id: string; amount_cents: number; payment_method: PaymentMethod; reference_no?: string }>(
+    ({ id, ...body }) => ({ method: 'POST', path: `/${id}/payments`, body }),
+  );
+export const useReverseStayPayment = () =>
+  useStayMutation<{ id: string; settlementId: string; reason: string }, unknown>(({ id, settlementId, reason }) => ({
+    method: 'POST', path: `/${id}/payments/${settlementId}/reverse`, body: { reason },
+  }));
+export const useCheckOut = () =>
+  useStayMutation<{
+    id: string;
+    expected_balance_cents: number;
+    payment_method?: PaymentMethod;
+    reference_no?: string;
+    leave_on_credit?: boolean;
+    guest_phone?: string;
+  }>(({ id, ...body }) => ({ method: 'POST', path: `/${id}/checkout`, body }));
 
 export function useHouseTabs() {
   const { slug } = useTenant();

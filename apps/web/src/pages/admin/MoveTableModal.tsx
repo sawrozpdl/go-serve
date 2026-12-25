@@ -41,13 +41,14 @@ export function MoveTableModal({
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
 
-  const { byTable: openByTable, walkins } = bucketOpenOrders(openOrders.data ?? []);
+  const { byTable: openByTable, walkins, byStay } = bucketOpenOrders(openOrders.data ?? []);
   const self = (openOrders.data ?? []).find((o) => o.id === orderId);
   const selfName = self ? resolveServeLabel(self) : 'this tab';
   // The server refuses to merge a tab that already took money (moving payments
   // is a settlement, not a move). Say so on the row instead of after the tap.
   const hasPayments = (self?.paid_cents ?? 0) > 0;
-  const otherTakeaways = walkins.filter((o) => o.id !== orderId);
+  // A guest who ate downstairs: their table's bill can join their room's tab.
+  const otherTakeaways = [...walkins.filter((o) => o.id !== orderId), ...byStay.values()];
 
   const doMove = async (target: Target, mergeInto: Order | null) => {
     if (mergeInto) {
@@ -96,7 +97,13 @@ export function MoveTableModal({
     : `move ${selfName} to another table, or merge it`;
 
   const takeawayGroup = otherTakeaways.length > 0 && (
-    <MoveGroup label={isTakeaway ? 'Merge with another takeaway' : 'Merge into a takeaway'}>
+    <MoveGroup label={
+      byStay.size > 0
+        ? 'Merge into a takeaway or room'
+        : isTakeaway
+          ? 'Merge with another takeaway'
+          : 'Merge into a takeaway'
+    }>
       {otherTakeaways.map((o) => (
         <button
           key={o.id}

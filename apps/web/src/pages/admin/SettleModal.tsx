@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import {
   Receipt,
   Banknote,
+  BedDouble,
   Smartphone,
   Landmark,
   X,
@@ -14,7 +15,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 
-import { isCategoryPromotion, promotionLabel } from '@cafe-mgmt/api-types';
+import { isCategoryPromotion, promotionLabel, roomLabel } from '@cafe-mgmt/api-types';
 import { Modal } from '@/components/Modal';
 import { SearchSelect } from '@/components/SearchSelect';
 import { RewardCodeField } from '@/components/RewardCodeField';
@@ -33,6 +34,7 @@ import {
   useCloseOrder,
   useCurrentShift,
   useHouseTabs,
+  useStays,
   useApplyAdjustment,
   useOrderAdjustments,
   useRemoveAdjustment,
@@ -177,6 +179,11 @@ export function SettleModal({
   // for every regular cash settle.
   const houseTabs = useHouseTabs();
   const activeTabs = (houseTabs.data ?? []).filter((t) => t.is_active);
+  // Guests in rooms can be charged too. On a room's own tab that is the obvious
+  // choice, so it gets its own button; on any other tab (a guest who ate at a
+  // table) they are listed in the credit picker.
+  const stays = useStays('active', open);
+  const roomTabId = order.data?.stay_house_tab_id ?? null;
 
   // Suggest the outstanding balance whenever the quote refreshes.
   const balance = quote.data?.balance_cents ?? 0;
@@ -202,7 +209,7 @@ export function SettleModal({
     setReceiptSnap(null);
   }, [open]);
 
-  const doRecord = async (method: UIMethod, cents: number): Promise<boolean> => {
+  const doRecord = async (method: UIMethod, cents: number, tabId = houseTabId): Promise<boolean> => {
     setErr(null);
     // Money movement is never queued offline: the authoritative quote, cash
     // drawer, and another device's concurrent settle all live server-side.
@@ -221,7 +228,7 @@ export function SettleModal({
       );
       return false;
     }
-    if (method === 'house_tab' && !houseTabId) {
+    if (method === 'house_tab' && !tabId) {
       setErr('pick a credit account to charge to (or create one in Credit)');
       return false;
     }
@@ -237,7 +244,7 @@ export function SettleModal({
         method: wire,
         amount_cents: cents,
         reference_no: refNo.trim() || undefined,
-        house_tab_id: method === 'house_tab' ? houseTabId : undefined,
+        house_tab_id: method === 'house_tab' ? tabId : undefined,
       });
       setRefNo('');
       setOnlineRefOpen(false);
@@ -266,7 +273,10 @@ export function SettleModal({
   const tender = (method: UIMethod) => void doRecord(method, tenderAmount);
   // The tab currently chosen in the house-tab picker — drives the commit
   // button label so the cashier sees exactly which tab they're charging.
-  const selectedTab = activeTabs.find((t) => t.id === houseTabId);
+  const selectedStay = (stays.data ?? []).find((s) => s.house_tab_id === houseTabId);
+  const selectedTab = selectedStay
+    ? { name: roomLabel(selectedStay) }
+    : activeTabs.find((t) => t.id === houseTabId);
 
   const subtotalCents = quote.data?.subtotal_cents ?? 0;
   const computedDiscount = (() => {
@@ -690,6 +700,17 @@ export function SettleModal({
                   payments. You can still charge to Credit.
                 </div>
               )}
+              {roomTabId && (
+                <button
+                  type="button"
+                  className="btn primary charge-room"
+                  disabled={record.isPending || offline || tenderAmount <= 0}
+                  onClick={() => void doRecord('house_tab', tenderAmount, roomTabId)}
+                >
+                  <BedDouble size={16} strokeWidth={1.5} aria-hidden="true" />
+                  {pendingMethod === 'house_tab' ? 'Charging…' : `Charge ${formatNPR(tenderAmount)} to the room`}
+                </button>
+              )}
               <div
                 className="tender-grid with-tab"
                 role="group"
@@ -790,13 +811,22 @@ export function SettleModal({
                     autoFocus
                   >
                     <option value="">— pick an account —</option>
+                    {(stays.data ?? []).length > 0 && (
+                      <optgroup label="Guests in rooms">
+                        {(stays.data ?? []).map((s) => (
+                          <option key={s.house_tab_id} value={s.house_tab_id}>
+                            {roomLabel(s)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                     {activeTabs.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} {t.balance_cents > 0 && `(${formatNPR(t.balance_cents)} owed)`}
                       </option>
                     ))}
                   </select>
-                  {activeTabs.length === 0 && (
+                  {activeTabs.length === 0 && (stays.data ?? []).length === 0 && (
                     <div className="field-hint" style={{ marginTop: -8, marginBottom: 14 }}>
                       no active credit accounts — create one in <strong>Credit</strong> first.
                     </div>

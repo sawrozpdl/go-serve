@@ -19,7 +19,7 @@ import {
   Plus,
 } from 'lucide-react-native';
 import { computeReceiptTotals } from '@cafe-mgmt/receipt-format';
-import { promotionLabel, type Payment, type HouseTab } from '@cafe-mgmt/api-types';
+import { promotionLabel, roomLabel, type Payment, type HouseTab } from '@cafe-mgmt/api-types';
 import { AppSheet } from '../ui/AppSheet';
 import { AppText, MonoText } from '../ui/Text';
 import { Button } from '../ui/Button';
@@ -40,6 +40,7 @@ import { useCurrentShift } from '../../api/shift';
 import { RewardCodeRow } from './RewardCodeRow';
 import { useTenantSettings } from '../../api/tenant';
 import { useHouseTabs, useCreateHouseTab } from '../../api/houseTabs';
+import { useStays } from '../../api/stays';
 import { ExistingCreditHint } from '../houseTabs/ExistingCreditHint';
 import {
   useOrderPayments,
@@ -84,6 +85,10 @@ export function SettleSheet({
   const quote = useSettleQuote(open ? orderId : undefined);
   const payments = useOrderPayments(open ? orderId : undefined);
   const houseTabs = useHouseTabs();
+  // Guests in rooms can be charged too: one tap on a room's own tab, or from
+  // the account list when they ate at a table.
+  const stays = useStays(open);
+  const roomTabId = order.data?.stay_house_tab_id ?? null;
   const settings = useTenantSettings();
   const prefs = settings.data?.preferences;
 
@@ -294,6 +299,14 @@ export function SettleSheet({
                     No open shift — open one on the Cash drawer screen to take cash or online
                     payments. You can still charge to Credit.
                   </AppText>
+                ) : null}
+                {roomTabId ? (
+                  <Button
+                    title={`Charge ${formatNPR(amountCents > 0 ? amountCents : balance)} to the room`}
+                    onPress={() => doRecord('house_tab', roomTabId)}
+                    disabled={offline}
+                    loading={record.isPending}
+                  />
                 ) : null}
                 <View style={{ flexDirection: 'row', gap: theme.spacing[2] }}>
                   <TenderCard
@@ -620,9 +633,14 @@ export function SettleSheet({
             gap: theme.spacing[2],
           }}
         >
-          {(houseTabs.data ?? [])
-            .filter((t) => t.is_active)
-            .map((t) => (
+          {[
+            ...(stays.data ?? []).map((s) => ({
+              id: s.house_tab_id,
+              name: roomLabel(s),
+              balance_cents: s.balance_cents,
+            })),
+            ...(houseTabs.data ?? []).filter((t) => t.is_active),
+          ].map((t) => (
               <Card
                 key={t.id}
                 level={2}

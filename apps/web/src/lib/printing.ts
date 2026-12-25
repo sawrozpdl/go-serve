@@ -14,7 +14,7 @@
 // just confirms the dialog. The Reprint buttons cover the manual case.
 
 import type { OrderItemRow, Payment, PaymentMethod, SettleQuote } from './api';
-import { formatQty, orderTypeLabel, type OrderType } from '@cafe-mgmt/api-types';
+import { formatQty, orderTypeLabel, roomTitle, type OrderType, type StayDetail } from '@cafe-mgmt/api-types';
 import { formatNPR } from '@/components/Money';
 
 export type PrintWidth = '58' | '80';
@@ -415,6 +415,63 @@ export function receiptHTML(args: ReceiptArgs): string {
     ${footer.trim() ? `<div class="center foot">${esc(footer.trim())}</div>` : ''}
   `;
   return wrapDoc('Receipt', body, width);
+}
+
+export type StayBillArgs = { stay: StayDetail; header: string; footer: string; width: PrintWidth };
+
+/** The guest's one bill: every meal and night on the room, what has been paid,
+ *  and what is left. Each order keeps its own VAT and service line, because that
+ *  is how each was charged. */
+export function stayBillHTML({ stay, header, footer, width }: StayBillArgs): string {
+  const row = (label: string, cents: number, cls = '') =>
+    `<div class="row ${cls}"><span>${esc(label)}</span><span class="r">${formatNPR(cents)}</span></div>`;
+  const day = (at: string) => new Date(at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  const bills = stay.bills
+    .filter((b) => b.status === 'closed')
+    .map(
+      (b) => `
+      <div class="row sub muted"><span>${esc(day(b.closed_at ?? b.opened_at))} · ${esc(b.is_night ? 'Room' : b.where)}</span></div>
+      ${b.lines
+        .map(
+          (l) => `<div class="row item"><span class="name">${formatQty(l.qty)}× ${esc(l.name)}</span>
+            <span class="r">${formatNPR(l.line_cents)}</span></div>`,
+        )
+        .join('')}
+      ${b.discount_cents > 0 ? row('Discount', -b.discount_cents, 'sub') : ''}
+      ${b.service_charge_cents > 0 ? row('Service', b.service_charge_cents, 'sub') : ''}
+      ${b.tax_cents > 0 ? row(b.total_cents === b.subtotal_cents - b.discount_cents + b.service_charge_cents ? 'VAT (included)' : 'VAT', b.tax_cents, 'sub') : ''}
+      ${b.room_cents !== b.total_cents ? row('Paid at the table', b.room_cents - b.total_cents, 'sub') : ''}
+      ${row('On the room', b.room_cents, 'sub')}
+      <hr class="hr" />`,
+    )
+    .join('');
+  const paid = stay.payments
+    .filter((p) => !p.reversed_at)
+    .map((p) =>
+      row(
+        `${p.kind === 'write_off' ? 'Written off' : `Paid ${p.payment_method === 'cash' ? 'cash' : p.payment_method === 'bank' ? 'bank' : 'online'}`} · ${day(p.recorded_at)}`,
+        p.amount_cents,
+        'sub',
+      ),
+    )
+    .join('');
+  const body = `
+    ${header.trim() ? `<div class="center head pre">${esc(header.trim())}</div>` : ''}
+    <hr class="hr" />
+    <div class="row"><span>${esc(roomTitle(stay.room_name))}</span><span class="r">${esc(stay.guest_name)}</span></div>
+    <div class="sub muted">${esc(day(stay.checked_in_at))} to ${esc(stay.checked_out_at ? day(stay.checked_out_at) : 'today')} · ${stay.nights_charged} night${stay.nights_charged === 1 ? '' : 's'}</div>
+    <hr class="hr" />
+    ${bills}
+    ${row('TOTAL', stay.charged_cents, 'total')}
+    ${paid}
+    ${row('Balance', stay.balance_cents, stay.balance_cents > 0 ? 'total' : 'sub')}
+    ${footer.trim() ? `<div class="center foot">${esc(footer.trim())}</div>` : ''}
+  `;
+  return wrapDoc('Bill', body, width);
+}
+
+export function printStayBill(args: StayBillArgs): void {
+  printHTML(stayBillHTML(args));
 }
 
 /** Customer receipt — itemized totals + tendered payments. Built entirely

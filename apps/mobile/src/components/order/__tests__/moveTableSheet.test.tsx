@@ -23,7 +23,7 @@ const order = (over: Partial<Order>): Order =>
     ...over,
   }) as Order;
 
-function ctrlFor(self: Order, walkIns: Order[], tables: ServiceTable[] = []) {
+function ctrlFor(self: Order, walkIns: Order[], tables: ServiceTable[] = [], rooms: Order[] = []) {
   const doMove = jest.fn();
   const ctrl = {
     order: self,
@@ -35,6 +35,7 @@ function ctrlFor(self: Order, walkIns: Order[], tables: ServiceTable[] = []) {
     tables: { data: tables, isPending: false },
     openByTable: new Map<string, Order>(),
     openWalkIns: walkIns,
+    openByStay: new Map(rooms.map((o) => [o.stay_id, o])),
   } as unknown as OrderController;
   return { ctrl, doMove };
 }
@@ -74,4 +75,16 @@ it('explains, rather than offers, a merge once money is on the tab', async () =>
   expect(screen.getByText('settle recorded payments first')).toBeOnTheScreen();
   await user.press(screen.getByLabelText('merge-into-sita'));
   expect(alert).not.toHaveBeenCalled();
+});
+
+it("offers a room's open tab, for a guest who ate at a table", async () => {
+  const user = userEvent.setup();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const self = order({ id: 'seated', service_table_id: 't1', service_table_name: 'T1' });
+  const room = order({ id: 'room', stay_id: 's1', table_label: 'Room 101 · Asha' });
+  const { ctrl } = ctrlFor(self, [], [], [room]);
+  await renderWithProviders(<MoveTableSheet ctrl={ctrl} />);
+  expect(screen.getByText('Merge into a takeaway or room')).toBeOnTheScreen();
+  await user.press(screen.getByLabelText('merge-into-room'));
+  expect(alert).toHaveBeenCalledWith('Merge T1 into Room 101 · Asha?', expect.any(String), expect.any(Array));
 });

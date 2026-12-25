@@ -27,6 +27,13 @@ describe('bucketOpenOrders', () => {
     expect(got.staffMeals).toEqual([meal]);
   });
 
+  it('files food for a room under its stay, not with the takeaways', () => {
+    const o = order({ id: 'r', stay_id: 's1', table_label: 'Room 101 · Asha' });
+    const got = bucketOpenOrders([o]);
+    expect(got.byStay.get('s1')).toBe(o);
+    expect(got.walkins).toEqual([]);
+  });
+
   it('treats an unnamed table-less order as a walk-in', () => {
     const got = bucketOpenOrders([order({ id: 'w' })]);
     expect(got.walkins).toHaveLength(1);

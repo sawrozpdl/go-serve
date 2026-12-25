@@ -125,6 +125,8 @@ export function useOpenOrder() {
       /** Opens (or rejoins) the shared staff-meals tab — free food, never a
        *  sale. The server hands back the running tab if one is open. */
       staff_meal?: boolean;
+      /** Food for an occupied room. Joins the room's tab if one is open. */
+      stay_id?: string;
     }) =>
       api.post<Order>('/v1/orders', body, { tenantSlug: slug }),
     onSuccess: (order) => {

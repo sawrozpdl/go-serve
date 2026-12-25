@@ -100,6 +100,9 @@ export function TabPage() {
       tableId?: string;
       tableName?: string;
       staffMeal?: boolean;
+      /** An occupied room, and what its tab is called. */
+      stayId?: string;
+      stayLabel?: string;
     } | null) ?? null;
 
   const { slug } = useTenant();
@@ -276,13 +279,14 @@ export function TabPage() {
     id: '',
     service_table_id: draftTable?.tableId ?? null,
     service_table_name: draftTable?.tableName ?? null,
-    table_label: draftTable?.staffMeal ? 'Staff meals' : draftLabel,
+    table_label: draftTable?.staffMeal ? 'Staff meals' : (draftTable?.stayLabel ?? draftLabel),
     is_staff_meal: !!draftTable?.staffMeal,
+    stay_id: draftTable?.stayId ?? null,
     // Mirror the server's own default for a brand-new order (0081): a staff
     // meal and a seated tab are dine-in, a loose tab is a takeaway. The draft
     // is never persisted, so this only has to agree with what OpenOrder will
     // write the moment the first item is added.
-    order_type: draftTable?.tableId || draftTable?.staffMeal ? 'dine_in' : 'takeaway',
+    order_type: draftTable?.tableId || draftTable?.staffMeal || draftTable?.stayId ? 'dine_in' : 'takeaway',
     status: 'open',
     opened_by_user_id: '',
     opened_at: new Date().toISOString(),
@@ -310,7 +314,9 @@ export function TabPage() {
   const tableLabel = resolveServeLabel(o);
   // A walk-in / "Unknown +" tab (no real table) can be named/renamed in place.
   // On a real table the registry name is authoritative, so no editor is shown.
-  const canRenameTab = !o.service_table_id && canMoveTab;
+  // A room's tab is named after its guest, and stays with the room.
+  const isRoom = !!o.stay_id;
+  const canRenameTab = !o.service_table_id && canMoveTab && !isRoom;
   // Flip the fulfilment channel on a live tab. A staff meal is always dine-in
   // (the server refuses anything else), so the control is hidden for one.
   const onSetOrderType = (next: OrderType) => {
@@ -375,6 +381,7 @@ export function TabPage() {
           service_table_id: draftTable?.tableId,
           table_label: draftLabel || undefined,
           staff_meal: draftTable?.staffMeal || undefined,
+          stay_id: draftTable?.stayId,
         })
         .then((created) => {
           // Seed the detail cache so the newly-enabled useOrder(created.id)
@@ -1101,7 +1108,7 @@ export function TabPage() {
           {/* Not on a staff meal: it may not hold a table (0076) and may not be
               merged with a paying tab (the API refuses), so Move has nothing
               valid to offer it. */}
-          {canMoveTab && !isStaffMeal && (
+          {canMoveTab && !isStaffMeal && !isRoom && (
             <button
               type="button"
               className="btn"
