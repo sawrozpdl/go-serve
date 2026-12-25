@@ -1,0 +1,200 @@
+{
+ "elements": [
+  {
+   "id": "first",
+   "scene": "wire",
+   "role": "object",
+   "token": "inout",
+   "startFrame": -12,
+   "frames": 30
+  },
+  {
+   "id": "snap",
+   "scene": "wire",
+   "role": "object",
+   "token": "out",
+   "startFrame": 16,
+   "frames": 14,
+   "sound": {
+    "kind": "impact",
+    "db": -4,
+    "weight": 0.4,
+    "at": 0.05
+   }
+  },
+  {
+   "id": "hook-gone",
+   "scene": "wire",
+   "role": "headline",
+   "token": "snap",
+   "startFrame": -20,
+   "frames": 23
+  },
+  {
+   "id": "gone-out",
+   "scene": "wire",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 74,
+   "frames": 12
+  },
+  {
+   "id": "hook-on",
+   "scene": "offline",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 88,
+   "frames": 20
+  },
+  {
+   "id": "say-on",
+   "scene": "offline",
+   "role": "label",
+   "token": "out",
+   "startFrame": 98,
+   "frames": 20
+  },
+  {
+   "id": "tap-a",
+   "scene": "offline",
+   "role": "object",
+   "token": "snap",
+   "startFrame": 118,
+   "frames": 23,
+   "sound": {
+    "kind": "click",
+    "db": -10,
+    "weight": 0.4,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "tap-b",
+   "scene": "offline",
+   "role": "object",
+   "token": "snap",
+   "startFrame": 162,
+   "frames": 23,
+   "sound": {
+    "kind": "click",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "tap-c",
+   "scene": "offline",
+   "role": "object",
+   "token": "snap",
+   "startFrame": 204,
+   "frames": 23,
+   "sound": {
+    "kind": "click",
+    "db": -10,
+    "weight": 0.7,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "on-out",
+   "scene": "offline",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 272,
+   "frames": 12
+  },
+  {
+   "id": "join",
+   "scene": "online",
+   "role": "join",
+   "token": "inout",
+   "startFrame": 276,
+   "frames": 22,
+   "sound": {
+    "kind": "riser",
+    "db": -13,
+    "weight": 0.4,
+    "at": 0.9
+   }
+  },
+  {
+   "id": "back",
+   "scene": "online",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 300,
+   "frames": 20
+  },
+  {
+   "id": "send-a",
+   "scene": "online",
+   "role": "object",
+   "token": "drive",
+   "startFrame": 306,
+   "frames": 20,
+   "sound": {
+    "kind": "whoosh",
+    "db": -9,
+    "weight": 0.4,
+    "at": 0.6
+   }
+  },
+  {
+   "id": "send-b",
+   "scene": "online",
+   "role": "object",
+   "token": "drive",
+   "startFrame": 322,
+   "frames": 20,
+   "sound": {
+    "kind": "whoosh",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.6
+   }
+  },
+  {
+   "id": "send-c",
+   "scene": "online",
+   "role": "object",
+   "token": "drive",
+   "startFrame": 338,
+   "frames": 20,
+   "sound": {
+    "kind": "whoosh",
+    "db": -9,
+    "weight": 0.7,
+    "at": 0.6
+   }
+  },
+  {
+   "id": "print",
+   "scene": "end",
+   "role": "join",
+   "token": "feed",
+   "startFrame": 414,
+   "frames": 34,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.5,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "sign",
+   "scene": "end",
+   "role": "logo",
+   "token": "out",
+   "startFrame": 444,
+   "frames": 22,
+   "sound": {
+    "kind": "impact",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.1
+   }
+  }
+ ]
+}

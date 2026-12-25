@@ -1,0 +1,91 @@
+{
+  "name": "GoServe",
+  "source": {
+    "path": "packages/design-tokens/src/tokens.css and apps/landing in this repository"
+  },
+  "palette": {
+    "paper": {
+      "hex": "#fdfaf3",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-1000"
+    },
+    "cream": {
+      "hex": "#f6f1e6",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-900"
+    },
+    "wall": {
+      "hex": "#ede7d7",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-850"
+    },
+    "kraft": {
+      "hex": "#cdc4ad",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-700"
+    },
+    "stone": {
+      "hex": "#b3a98e",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-600"
+    },
+    "mute": {
+      "hex": "#4a4232",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-300"
+    },
+    "ink": {
+      "hex": "#080704",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --ink-50"
+    },
+    "amber": {
+      "hex": "#ffa319",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --amber-500"
+    },
+    "brown": {
+      "hex": "#8a4d00",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --amber-fg"
+    },
+    "leaf": {
+      "hex": "#3f6310",
+      "source": "packages/design-tokens/src/tokens.css, light theme, --lime-fg"
+    },
+    "night": {
+      "hex": "#100d14",
+      "source": "packages/design-tokens/src/tokens.css, dark theme, --ink-900"
+    },
+    "cloth": {
+      "hex": "#8f2318",
+      "source": "prop colour, not brand: the red cloth of a khata notebook, film 4 only"
+    }
+  },
+  "logos": [
+    {
+      "id": "cup",
+      "path": "../../public/brand/cup.svg",
+      "redrawn": false,
+      "source": "apps/landing/src/components/SteamingCup.astro, paths unchanged, colour tokens filled in"
+    }
+  ],
+  "fonts": [
+    {
+      "family": "Fraunces",
+      "licence": "SIL OFL 1.1, via Fontsource",
+      "use": "headlines, as in the product"
+    },
+    {
+      "family": "Inter",
+      "licence": "SIL OFL 1.1, via Fontsource",
+      "use": "interface text, as in the product"
+    },
+    {
+      "family": "JetBrains Mono",
+      "licence": "SIL OFL 1.1, via Fontsource",
+      "use": "amounts, as in the product"
+    },
+    {
+      "family": "Martel",
+      "licence": "SIL OFL 1.1, via Fontsource",
+      "use": "Nepali hooks; the product has no Devanagari face, chosen as the nearest to Fraunces"
+    },
+    {
+      "family": "Kalam",
+      "licence": "SIL OFL 1.1, via Fontsource",
+      "use": "handwriting in film 4"
+    }
+  ]
+}

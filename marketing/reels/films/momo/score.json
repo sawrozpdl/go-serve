@@ -1,0 +1,242 @@
+{
+ "elements": [
+  {
+   "id": "hook-table",
+   "scene": "floor",
+   "role": "headline",
+   "token": "out",
+   "startFrame": -14,
+   "frames": 20
+  },
+  {
+   "id": "hook-momo",
+   "scene": "floor",
+   "role": "headline",
+   "token": "snap",
+   "startFrame": 12,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -11,
+    "weight": 0.4,
+    "at": 0.2
+   }
+  },
+  {
+   "id": "press",
+   "scene": "floor",
+   "role": "press",
+   "token": "inout",
+   "startFrame": 52,
+   "frames": 12,
+   "sound": {
+    "kind": "click",
+    "db": -8,
+    "weight": 0.6,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "hook-out",
+   "scene": "floor",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 56,
+   "frames": 12
+  },
+  {
+   "id": "open",
+   "scene": "floor",
+   "role": "join",
+   "token": "drive",
+   "startFrame": 62,
+   "frames": 24,
+   "sound": {
+    "kind": "whoosh",
+    "db": -13,
+    "weight": 0.4,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "say-tap",
+   "scene": "order",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 84,
+   "frames": 18
+  },
+  {
+   "id": "add-momo",
+   "scene": "order",
+   "role": "detail",
+   "token": "out",
+   "startFrame": 98,
+   "frames": 16,
+   "sound": {
+    "kind": "tick",
+    "db": -14,
+    "weight": 0.5,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "add-rice",
+   "scene": "order",
+   "role": "detail",
+   "token": "out",
+   "startFrame": 118,
+   "frames": 16,
+   "sound": {
+    "kind": "tick",
+    "db": -14,
+    "weight": 0.7,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "tap-out",
+   "scene": "order",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 150,
+   "frames": 12
+  },
+  {
+   "id": "lift",
+   "scene": "kitchen",
+   "role": "join",
+   "token": "inout",
+   "startFrame": 154,
+   "frames": 26,
+   "sound": {
+    "kind": "whoosh",
+    "db": -5,
+    "weight": 0.75,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "say-cook",
+   "scene": "kitchen",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 180,
+   "frames": 20
+  },
+  {
+   "id": "ready",
+   "scene": "kitchen",
+   "role": "stamp",
+   "token": "snap",
+   "startFrame": 242,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -6,
+    "weight": 0.6,
+    "at": 0.15
+   }
+  },
+  {
+   "id": "cook-out",
+   "scene": "kitchen",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 282,
+   "frames": 12
+  },
+  {
+   "id": "turn",
+   "scene": "bill",
+   "role": "join",
+   "token": "inout",
+   "startFrame": 284,
+   "frames": 28,
+   "sound": {
+    "kind": "whoosh",
+    "db": -9,
+    "weight": 0.5,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "say-bill",
+   "scene": "bill",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 308,
+   "frames": 20
+  },
+  {
+   "id": "add-tax",
+   "scene": "bill",
+   "role": "detail",
+   "token": "out",
+   "startFrame": 318,
+   "frames": 16,
+   "sound": {
+    "kind": "tick",
+    "db": -16,
+    "weight": 0.5,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "total",
+   "scene": "bill",
+   "role": "numeral",
+   "token": "out",
+   "startFrame": 342,
+   "frames": 18,
+   "sound": {
+    "kind": "tick",
+    "db": -12,
+    "weight": 0.8,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "paid",
+   "scene": "bill",
+   "role": "stamp",
+   "token": "snap",
+   "startFrame": 384,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -4,
+    "weight": 0.8,
+    "at": 0.15
+   }
+  },
+  {
+   "id": "print",
+   "scene": "end",
+   "role": "join",
+   "token": "feed",
+   "startFrame": 426,
+   "frames": 34,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.5,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "sign",
+   "scene": "end",
+   "role": "logo",
+   "token": "out",
+   "startFrame": 456,
+   "frames": 22,
+   "sound": {
+    "kind": "impact",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.1
+   }
+  }
+ ]
+}

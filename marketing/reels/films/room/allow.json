@@ -1,0 +1,44 @@
+[
+ {
+  "id": "slip-tea*",
+  "fromFrame": 44,
+  "toFrame": 66,
+  "reason": "the slip is arriving from below"
+ },
+ {
+  "id": "slip-tea*",
+  "fromFrame": 96,
+  "toFrame": 124,
+  "reason": "the slip is lying down to go under the door"
+ },
+ {
+  "id": "slip-dinner*",
+  "fromFrame": 122,
+  "toFrame": 144,
+  "reason": "the slip is arriving from below"
+ },
+ {
+  "id": "slip-dinner*",
+  "fromFrame": 160,
+  "toFrame": 188,
+  "reason": "the slip is lying down to go under the door"
+ },
+ {
+  "id": "slip-nights*",
+  "fromFrame": 186,
+  "toFrame": 208,
+  "reason": "the slip is arriving from below"
+ },
+ {
+  "id": "slip-nights*",
+  "fromFrame": 226,
+  "toFrame": 254,
+  "reason": "the slip is lying down to go under the door"
+ },
+ {
+  "id": "bill-*",
+  "fromFrame": 298,
+  "toFrame": 342,
+  "reason": "the bill is unrolling"
+ }
+]

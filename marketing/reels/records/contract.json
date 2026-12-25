@@ -1,0 +1,15 @@
+{
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "codec": "h264",
+  "pixFmt": "yuv420p",
+  "audio": true,
+  "minDurationSec": 15,
+  "maxDurationSec": 22,
+  "loudness": {
+    "integrated": -18,
+    "tolerance": 3,
+    "truePeakMax": -1
+  }
+}

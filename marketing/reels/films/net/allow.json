@@ -1,0 +1,32 @@
+[
+ {
+  "id": "docket-*",
+  "fromFrame": 118,
+  "toFrame": 148,
+  "reason": "a docket is springing up from the phone"
+ },
+ {
+  "id": "docket-*",
+  "fromFrame": 162,
+  "toFrame": 192,
+  "reason": "a docket is springing up from the phone"
+ },
+ {
+  "id": "docket-*",
+  "fromFrame": 204,
+  "toFrame": 234,
+  "reason": "a docket is springing up from the phone"
+ },
+ {
+  "id": "docket-*",
+  "fromFrame": 306,
+  "toFrame": 360,
+  "reason": "dockets are riding the wire to the rail"
+ },
+ {
+  "id": "docket-z*",
+  "fromFrame": 0,
+  "toFrame": 16,
+  "reason": "the one docket that gets through; it is moving, not read"
+ }
+]

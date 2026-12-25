@@ -1,0 +1,178 @@
+{
+ "elements": [
+  {
+   "id": "hook-1",
+   "scene": "cover",
+   "role": "headline",
+   "token": "out",
+   "startFrame": -14,
+   "frames": 20
+  },
+  {
+   "id": "hook-2",
+   "scene": "cover",
+   "role": "headline",
+   "token": "snap",
+   "startFrame": 20,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -11,
+    "weight": 0.6,
+    "at": 0.2
+   }
+  },
+  {
+   "id": "hook-out",
+   "scene": "cover",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 76,
+   "frames": 12
+  },
+  {
+   "id": "open",
+   "scene": "page",
+   "role": "join",
+   "token": "inout",
+   "startFrame": 72,
+   "frames": 32,
+   "sound": {
+    "kind": "whoosh",
+    "db": -9,
+    "weight": 0.65,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "lost",
+   "scene": "page",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 98,
+   "frames": 20
+  },
+  {
+   "id": "spill",
+   "scene": "page",
+   "role": "object",
+   "token": "out",
+   "startFrame": 118,
+   "frames": 14,
+   "sound": {
+    "kind": "impact",
+    "db": -12,
+    "weight": 0.3,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "lose",
+   "scene": "page",
+   "role": "object",
+   "token": "inout",
+   "startFrame": 130,
+   "frames": 60
+  },
+  {
+   "id": "lost-out",
+   "scene": "page",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 204,
+   "frames": 12
+  },
+  {
+   "id": "clean",
+   "scene": "account",
+   "role": "join",
+   "token": "drive",
+   "startFrame": 206,
+   "frames": 28,
+   "sound": {
+    "kind": "whoosh",
+    "db": -6,
+    "weight": 0.7,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "clean-say",
+   "scene": "account",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 230,
+   "frames": 20
+  },
+  {
+   "id": "visit-1",
+   "scene": "account",
+   "role": "detail",
+   "token": "out",
+   "startFrame": 240,
+   "frames": 18,
+   "sound": {
+    "kind": "tick",
+    "db": -13,
+    "weight": 0.5,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "visit-2",
+   "scene": "account",
+   "role": "detail",
+   "token": "out",
+   "startFrame": 266,
+   "frames": 18,
+   "sound": {
+    "kind": "tick",
+    "db": -13,
+    "weight": 0.65,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "paid",
+   "scene": "account",
+   "role": "numeral",
+   "token": "inout",
+   "startFrame": 326,
+   "frames": 30,
+   "sound": {
+    "kind": "click",
+    "db": -6,
+    "weight": 0.8,
+    "at": 0.4
+   }
+  },
+  {
+   "id": "print",
+   "scene": "end",
+   "role": "join",
+   "token": "feed",
+   "startFrame": 426,
+   "frames": 34,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.5,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "sign",
+   "scene": "end",
+   "role": "logo",
+   "token": "out",
+   "startFrame": 456,
+   "frames": 22,
+   "sound": {
+    "kind": "impact",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.1
+   }
+  }
+ ]
+}

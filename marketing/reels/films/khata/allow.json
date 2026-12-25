@@ -1,0 +1,32 @@
+[
+ {
+  "id": "hand-*",
+  "fromFrame": 206,
+  "toFrame": 236,
+  "reason": "the page is falling away"
+ },
+ {
+  "id": "cover",
+  "fromFrame": 72,
+  "toFrame": 106,
+  "reason": "the cover is swinging open"
+ },
+ {
+  "id": "name",
+  "fromFrame": 206,
+  "toFrame": 236,
+  "reason": "the account is arriving"
+ },
+ {
+  "id": "owes",
+  "fromFrame": 206,
+  "toFrame": 250,
+  "reason": "the account is arriving"
+ },
+ {
+  "id": "visit-*",
+  "fromFrame": 236,
+  "toFrame": 242,
+  "reason": "the account is arriving"
+ }
+]

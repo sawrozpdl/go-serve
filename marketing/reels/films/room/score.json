@@ -1,0 +1,212 @@
+{
+ "elements": [
+  {
+   "id": "hook-1",
+   "scene": "door",
+   "role": "headline",
+   "token": "out",
+   "startFrame": -14,
+   "frames": 20
+  },
+  {
+   "id": "hook-2",
+   "scene": "door",
+   "role": "headline",
+   "token": "snap",
+   "startFrame": 20,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -11,
+    "weight": 0.5,
+    "at": 0.2
+   }
+  },
+  {
+   "id": "hook-out",
+   "scene": "door",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 72,
+   "frames": 12
+  },
+  {
+   "id": "slip-tea",
+   "scene": "send",
+   "role": "object",
+   "token": "out",
+   "startFrame": 44,
+   "frames": 20,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.3,
+    "at": 0.4
+   }
+  },
+  {
+   "id": "under-tea",
+   "scene": "send",
+   "role": "object",
+   "token": "inout",
+   "startFrame": 96,
+   "frames": 26,
+   "sound": {
+    "kind": "whoosh",
+    "db": -11,
+    "weight": 0.4,
+    "at": 0.7
+   }
+  },
+  {
+   "id": "send-say",
+   "scene": "send",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 84,
+   "frames": 20
+  },
+  {
+   "id": "slip-dinner",
+   "scene": "send",
+   "role": "object",
+   "token": "out",
+   "startFrame": 122,
+   "frames": 20,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.45,
+    "at": 0.4
+   }
+  },
+  {
+   "id": "under-dinner",
+   "scene": "send",
+   "role": "object",
+   "token": "inout",
+   "startFrame": 160,
+   "frames": 26,
+   "sound": {
+    "kind": "whoosh",
+    "db": -11,
+    "weight": 0.55,
+    "at": 0.7
+   }
+  },
+  {
+   "id": "slip-nights",
+   "scene": "send",
+   "role": "object",
+   "token": "out",
+   "startFrame": 186,
+   "frames": 20,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.6,
+    "at": 0.4
+   }
+  },
+  {
+   "id": "under-nights",
+   "scene": "send",
+   "role": "object",
+   "token": "inout",
+   "startFrame": 226,
+   "frames": 26,
+   "sound": {
+    "kind": "whoosh",
+    "db": -11,
+    "weight": 0.7,
+    "at": 0.7
+   }
+  },
+  {
+   "id": "send-out",
+   "scene": "send",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 276,
+   "frames": 12
+  },
+  {
+   "id": "open",
+   "scene": "bill",
+   "role": "join",
+   "token": "drive",
+   "startFrame": 282,
+   "frames": 30,
+   "sound": {
+    "kind": "impact",
+    "db": -8,
+    "weight": 0.9,
+    "at": 0.05
+   }
+  },
+  {
+   "id": "unroll",
+   "scene": "bill",
+   "role": "object",
+   "token": "out",
+   "startFrame": 298,
+   "frames": 42,
+   "sound": {
+    "kind": "whoosh",
+    "db": -7,
+    "weight": 0.6,
+    "at": 0.35
+   }
+  },
+  {
+   "id": "bill-say",
+   "scene": "bill",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 300,
+   "frames": 20
+  },
+  {
+   "id": "paid",
+   "scene": "bill",
+   "role": "stamp",
+   "token": "snap",
+   "startFrame": 382,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -5,
+    "weight": 0.75,
+    "at": 0.15
+   }
+  },
+  {
+   "id": "print",
+   "scene": "end",
+   "role": "join",
+   "token": "feed",
+   "startFrame": 440,
+   "frames": 34,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.5,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "sign",
+   "scene": "end",
+   "role": "logo",
+   "token": "out",
+   "startFrame": 470,
+   "frames": 22,
+   "sound": {
+    "kind": "impact",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.1
+   }
+  }
+ ]
+}

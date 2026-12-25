@@ -1,0 +1,244 @@
+{
+ "elements": [
+  {
+   "id": "hook-sold",
+   "scene": "hook",
+   "role": "headline",
+   "token": "out",
+   "startFrame": -14,
+   "frames": 20
+  },
+  {
+   "id": "hook-kept",
+   "scene": "hook",
+   "role": "headline",
+   "token": "snap",
+   "startFrame": 34,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -10,
+    "weight": 0.5,
+    "at": 0.2
+   }
+  },
+  {
+   "id": "hook-out",
+   "scene": "hook",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 82,
+   "frames": 12
+  },
+  {
+   "id": "strip",
+   "scene": "day",
+   "role": "object",
+   "token": "feed",
+   "startFrame": -8,
+   "frames": 70,
+   "sound": {
+    "kind": "whoosh",
+    "db": -18,
+    "weight": 0.5,
+    "at": 0.4
+   }
+  },
+  {
+   "id": "day-label",
+   "scene": "day",
+   "role": "label",
+   "token": "out",
+   "startFrame": 94,
+   "frames": 18
+  },
+  {
+   "id": "day-total",
+   "scene": "day",
+   "role": "numeral",
+   "token": "out",
+   "startFrame": 98,
+   "frames": 22
+  },
+  {
+   "id": "labels",
+   "scene": "day",
+   "role": "detail",
+   "token": "out",
+   "startFrame": 108,
+   "frames": 20,
+   "sound": {
+    "kind": "tick",
+    "db": -20,
+    "weight": 0.6,
+    "at": 0.1
+   }
+  },
+  {
+   "id": "tear-rest",
+   "scene": "costs",
+   "role": "object",
+   "token": "fall",
+   "startFrame": 150,
+   "frames": 30,
+   "sound": {
+    "kind": "whoosh",
+    "db": -9,
+    "weight": 0.3,
+    "at": 0.35
+   }
+  },
+  {
+   "id": "tear-rent",
+   "scene": "costs",
+   "role": "object",
+   "token": "fall",
+   "startFrame": 190,
+   "frames": 32,
+   "sound": {
+    "kind": "whoosh",
+    "db": -7,
+    "weight": 0.6,
+    "at": 0.35
+   }
+  },
+  {
+   "id": "tear-food",
+   "scene": "costs",
+   "role": "object",
+   "token": "fall",
+   "startFrame": 234,
+   "frames": 34,
+   "sound": {
+    "kind": "whoosh",
+    "db": -6,
+    "weight": 0.8,
+    "at": 0.35
+   }
+  },
+  {
+   "id": "day-out",
+   "scene": "costs",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 290,
+   "frames": 12
+  },
+  {
+   "id": "grow",
+   "scene": "kept",
+   "role": "join",
+   "token": "drive",
+   "startFrame": 290,
+   "frames": 26,
+   "sound": {
+    "kind": "riser",
+    "db": -14,
+    "weight": 0.4,
+    "at": 0.9
+   }
+  },
+  {
+   "id": "kept-say",
+   "scene": "kept",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 308,
+   "frames": 18
+  },
+  {
+   "id": "kept-sum",
+   "scene": "kept",
+   "role": "numeral",
+   "token": "snap",
+   "startFrame": 314,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -5,
+    "weight": 0.8,
+    "at": 0.2
+   }
+  },
+  {
+   "id": "kept-per",
+   "scene": "kept",
+   "role": "label",
+   "token": "out",
+   "startFrame": 332,
+   "frames": 20
+  },
+  {
+   "id": "kept-out",
+   "scene": "kept",
+   "role": "exit",
+   "token": "fall",
+   "startFrame": 388,
+   "frames": 12
+  },
+  {
+   "id": "night",
+   "scene": "night",
+   "role": "headline",
+   "token": "out",
+   "startFrame": 400,
+   "frames": 20
+  },
+  {
+   "id": "finding",
+   "scene": "night",
+   "role": "object",
+   "token": "out",
+   "startFrame": 410,
+   "frames": 26,
+   "sound": {
+    "kind": "whoosh",
+    "db": -13,
+    "weight": 0.5,
+    "at": 0.4
+   }
+  },
+  {
+   "id": "stamp",
+   "scene": "night",
+   "role": "stamp",
+   "token": "snap",
+   "startFrame": 448,
+   "frames": 23,
+   "sound": {
+    "kind": "impact",
+    "db": -6,
+    "weight": 0.7,
+    "at": 0.15
+   }
+  },
+  {
+   "id": "print",
+   "scene": "end",
+   "role": "join",
+   "token": "feed",
+   "startFrame": 488,
+   "frames": 34,
+   "sound": {
+    "kind": "whoosh",
+    "db": -14,
+    "weight": 0.5,
+    "at": 0.5
+   }
+  },
+  {
+   "id": "sign",
+   "scene": "end",
+   "role": "logo",
+   "token": "out",
+   "startFrame": 518,
+   "frames": 22,
+   "sound": {
+    "kind": "impact",
+    "db": -9,
+    "weight": 0.55,
+    "at": 0.1
+   }
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+[
+ {
+  "id": "cost-rest-*",
+  "fromFrame": 150,
+  "toFrame": 182,
+  "reason": "torn off: leaving the frame is the shot"
+ },
+ {
+  "id": "cost-rent-*",
+  "fromFrame": 190,
+  "toFrame": 224,
+  "reason": "torn off: leaving the frame is the shot"
+ },
+ {
+  "id": "cost-food-*",
+  "fromFrame": 234,
+  "toFrame": 270,
+  "reason": "torn off: leaving the frame is the shot"
+ },
+ {
+  "id": "finding-*",
+  "fromFrame": 410,
+  "toFrame": 438,
+  "reason": "the docket is arriving from below; it is read once it lands"
+ }
+]
