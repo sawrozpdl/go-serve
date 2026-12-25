@@ -36,49 +36,31 @@ var errNoPlatformAdmin = errors.New("no platform admin exists to run the usage r
 func (r *Runner) SnapshotDay(ctx context.Context, day time.Time) (int, error) {
 	d := day.Format("2006-01-02")
 
-	// Per-day activity, in each café's own timezone so a day boundary means
-	// what the café thinks it means.
-	rows, err := r.pool.Query(ctx, `
-		SELECT t.id,
-		       (SELECT count(*)::int FROM orders o
-		          WHERE o.tenant_id = t.id AND o.status = 'closed'
-		            AND (o.closed_at AT TIME ZONE t.timezone)::date = $1::date),
-		       (SELECT COALESCE(SUM(o.total_cents - o.tax_cents), 0)::bigint FROM orders o
-		          WHERE o.tenant_id = t.id AND o.status = 'closed'
-		            AND (o.closed_at AT TIME ZONE t.timezone)::date = $1::date),
-		       (SELECT count(*)::int FROM shifts sh
-		          WHERE sh.tenant_id = t.id
-		            AND (sh.opened_at AT TIME ZONE t.timezone)::date = $1::date),
-		       (SELECT count(*)::int FROM shifts sh
-		          WHERE sh.tenant_id = t.id AND sh.closed_at IS NOT NULL
-		            AND (sh.closed_at AT TIME ZONE t.timezone)::date = $1::date),
-		       (SELECT count(*)::int FROM tenant_members tm
-		          WHERE tm.tenant_id = t.id AND tm.status = 'active'
-		            AND (tm.last_seen_at AT TIME ZONE t.timezone)::date = $1::date)
-		FROM tenants t
-		WHERE t.deleted_at IS NULL
-	`, d)
+	rows, err := r.pool.Query(ctx, `SELECT id FROM tenants WHERE deleted_at IS NULL`)
+	if err != nil {
+		return 0, err
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 	if err != nil {
 		return 0, err
 	}
 
-	type daily struct {
-		orders, shiftsOpened, shiftsClosed, activeMembers int
-		grossCents                                        int64
-	}
-	perDay := map[uuid.UUID]daily{}
-	for rows.Next() {
-		var id uuid.UUID
-		var v daily
-		if err := rows.Scan(&id, &v.orders, &v.grossCents, &v.shiftsOpened, &v.shiftsClosed, &v.activeMembers); err != nil {
-			rows.Close()
+	// One short transaction per café, each with that café's context set. orders,
+	// shifts and tenant_members are row-level secured to the current tenant, so
+	// the single cross-tenant query this used to be saw no rows at all as the app
+	// role and recorded zeros every night without an error.
+	perDay := make(map[uuid.UUID]dailyActivity, len(tenants))
+	for _, id := range tenants {
+		if err := r.withTenant(ctx, id, func(tx pgx.Tx) error {
+			v, err := activityOn(ctx, tx, d)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // deleted since the list was read
+			}
+			perDay[id] = v
+			return err
+		}); err != nil {
 			return 0, err
 		}
-		perDay[id] = v
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
 	}
 
 	graded, err := r.gradeAll(ctx)
@@ -130,6 +112,38 @@ func (r *Runner) SnapshotDay(ctx context.Context, day time.Time) (int, error) {
 		written++
 	}
 	return written, nil
+}
+
+// dailyActivity is what one café did on one of its own local days.
+type dailyActivity struct {
+	orders, shiftsOpened, shiftsClosed, activeMembers int
+	grossCents                                        int64
+}
+
+// activityOn counts the current tenant's day, in the café's own timezone so a
+// day boundary means what the café thinks it means. Needs app.tenant_id set.
+func activityOn(ctx context.Context, tx pgx.Tx, day string) (dailyActivity, error) {
+	var v dailyActivity
+	err := tx.QueryRow(ctx, `
+		SELECT (SELECT count(*)::int FROM orders o
+		          WHERE o.tenant_id = t.id AND o.status = 'closed'
+		            AND (o.closed_at AT TIME ZONE t.timezone)::date = $1::date),
+		       (SELECT COALESCE(SUM(o.total_cents - o.tax_cents), 0)::bigint FROM orders o
+		          WHERE o.tenant_id = t.id AND o.status = 'closed'
+		            AND (o.closed_at AT TIME ZONE t.timezone)::date = $1::date),
+		       (SELECT count(*)::int FROM shifts sh
+		          WHERE sh.tenant_id = t.id
+		            AND (sh.opened_at AT TIME ZONE t.timezone)::date = $1::date),
+		       (SELECT count(*)::int FROM shifts sh
+		          WHERE sh.tenant_id = t.id AND sh.closed_at IS NOT NULL
+		            AND (sh.closed_at AT TIME ZONE t.timezone)::date = $1::date),
+		       (SELECT count(*)::int FROM tenant_members tm
+		          WHERE tm.tenant_id = t.id AND tm.status = 'active'
+		            AND (tm.last_seen_at AT TIME ZONE t.timezone)::date = $1::date)
+		FROM tenants t
+		WHERE t.id = current_tenant_id() AND t.deleted_at IS NULL
+	`, day).Scan(&v.orders, &v.grossCents, &v.shiftsOpened, &v.shiftsClosed, &v.activeMembers)
+	return v, err
 }
 
 // gradeAll runs the live rollup and grades every tenant.

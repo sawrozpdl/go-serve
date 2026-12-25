@@ -281,25 +281,41 @@ func VerifyOTPHandler(pool *pgxpool.Pool, p OTPParams) http.HandlerFunc {
 			return
 		}
 
+		// Spend an attempt BEFORE looking at the code, in one statement. Counting
+		// afterwards from the value read above let guesses sent at the same moment
+		// all read the same count and share one attempt between them.
+		err = pool.QueryRow(ctx, `
+			UPDATE email_otps SET attempts = attempts + 1
+			WHERE id = $1 AND consumed_at IS NULL AND attempts < max_attempts
+			RETURNING attempts
+		`, id).Scan(&attempts)
+		if errors.Is(err, pgx.ErrNoRows) {
+			log.InfoContext(ctx, "otp.verify_no_active_code", "email", email)
+			LogAuthEvent(ctx, AuthLoginFailure, "email_otp", email, nil, r.RemoteAddr, r.UserAgent(), "no_active_code")
+			writeJSONErr(w, http.StatusUnauthorized, map[string]any{
+				"code":    "otp_invalid",
+				"message": "That code isn't valid or has expired — request a new one.",
+			})
+			return
+		}
+		if err != nil {
+			log.ErrorContext(ctx, "otp.verify.count_failed", "err", err.Error(), "otp_id", id)
+			writeErr(w, http.StatusInternalServerError, "internal_error", "otp verify failed")
+			return
+		}
+
 		match := subtle.ConstantTimeCompare([]byte(hashOTP(code)), []byte(storedHash)) == 1
 		if !match {
-			// Bump attempts; force-consume on cap so a 6th-try-with-correct
-			// code can't get past the wall.
-			newAttempts := attempts + 1
-			if newAttempts >= maxAttempts {
-				_, _ = pool.Exec(ctx,
-					`UPDATE email_otps SET attempts = $1, consumed_at = now() WHERE id = $2`,
-					newAttempts, id)
-			} else {
-				_, _ = pool.Exec(ctx,
-					`UPDATE email_otps SET attempts = $1 WHERE id = $2`,
-					newAttempts, id)
+			remaining := max(maxAttempts-attempts, 0)
+			if remaining == 0 {
+				// Consumed on the last wrong guess, so the right code can't follow.
+				if _, err := pool.Exec(ctx,
+					`UPDATE email_otps SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL`, id); err != nil {
+					// attempts has reached max_attempts, so the row is spent anyway.
+					log.WarnContext(ctx, "otp.verify.lockout_failed", "err", err.Error(), "otp_id", id)
+				}
 			}
-			remaining := maxAttempts - newAttempts
-			if remaining < 0 {
-				remaining = 0
-			}
-			log.InfoContext(ctx, "otp.verify_bad_code", "email", email, "attempts", newAttempts, "remaining", remaining)
+			log.InfoContext(ctx, "otp.verify_bad_code", "email", email, "attempts", attempts, "remaining", remaining)
 			LogAuthEvent(ctx, AuthLoginFailure, "email_otp", email, nil, r.RemoteAddr, r.UserAgent(), "bad_code")
 			writeJSONErr(w, http.StatusUnauthorized, map[string]any{
 				"code":               "otp_invalid",
@@ -309,11 +325,21 @@ func VerifyOTPHandler(pool *pgxpool.Pool, p OTPParams) http.HandlerFunc {
 			return
 		}
 
-		// Mark consumed before creating the session — single-use guarantee.
-		if _, err := pool.Exec(ctx,
-			`UPDATE email_otps SET consumed_at = now() WHERE id = $1`, id); err != nil {
+		// Mark consumed before creating the session — single-use guarantee. Two
+		// requests carrying the right code race here; only one may win.
+		cmd, err := pool.Exec(ctx,
+			`UPDATE email_otps SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL`, id)
+		if err != nil {
 			log.ErrorContext(ctx, "otp.verify.consume_failed", "err", err.Error(), "otp_id", id)
 			writeErr(w, http.StatusInternalServerError, "internal_error", "otp consume failed")
+			return
+		}
+		if cmd.RowsAffected() == 0 {
+			LogAuthEvent(ctx, AuthLoginFailure, "email_otp", email, nil, r.RemoteAddr, r.UserAgent(), "code_already_used")
+			writeJSONErr(w, http.StatusUnauthorized, map[string]any{
+				"code":    "otp_invalid",
+				"message": "That code was already used — request a new one.",
+			})
 			return
 		}
 

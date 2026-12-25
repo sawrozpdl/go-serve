@@ -126,7 +126,7 @@ func UploadExpenseBill(store storage.Storage) http.HandlerFunc {
 		if err != nil {
 			// Do not leave the blob behind when its row failed to land: an
 			// object nothing references is an object nothing will ever delete.
-			_ = store.Delete(r.Context(), key)
+			deleteBlob(r.Context(), store, key)
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
@@ -225,7 +225,7 @@ func DeleteExpenseBill(store storage.Storage) http.HandlerFunc {
 		}
 		// Best effort: the row is already gone as far as the product is
 		// concerned, and a failed blob delete must not fail the request.
-		_ = store.Delete(r.Context(), storageKey)
+		deleteBlob(r.Context(), store, storageKey)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

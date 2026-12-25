@@ -93,10 +93,14 @@ func RequestAccess(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		var ipArg any
-		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-			if ip := net.ParseIP(host); ip != nil {
-				ipArg = ip.String()
-			}
+		// Behind the proxy RemoteAddr is a bare IP (the real-IP middleware rewrote
+		// it), so "no port" is the normal case, not a reason to drop the address.
+		host := r.RemoteAddr
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			ipArg = ip.String()
 		}
 
 		_, err := pool.Exec(r.Context(), `

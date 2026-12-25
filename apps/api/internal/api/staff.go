@@ -38,28 +38,28 @@ import (
 // Wire types
 
 type Staff struct {
-	ID            uuid.UUID       `json:"id"`
-	FullName      string          `json:"full_name"`
-	RoleTitle     string          `json:"role_title"`
-	Phone         string          `json:"phone"`
-	Email         *string         `json:"email,omitempty"`
-	Status        string          `json:"status"`
-	StartedOn     *string         `json:"started_on,omitempty"` // "YYYY-MM-DD"
-	EndedOn       *string         `json:"ended_on,omitempty"`   // "YYYY-MM-DD"
+	ID        uuid.UUID `json:"id"`
+	FullName  string    `json:"full_name"`
+	RoleTitle string    `json:"role_title"`
+	Phone     string    `json:"phone"`
+	Email     *string   `json:"email,omitempty"`
+	Status    string    `json:"status"`
+	StartedOn *string   `json:"started_on,omitempty"` // "YYYY-MM-DD"
+	EndedOn   *string   `json:"ended_on,omitempty"`   // "YYYY-MM-DD"
 	// AutoDeactivatedOn is set when the end date passed and the reconciler
 	// deactivated this person; NULL means a human owns the current status.
 	// Only auto-deactivations are ever auto-reversed — see 0083.
-	AutoDeactivatedOn *string `json:"auto_deactivated_on,omitempty"` // "YYYY-MM-DD"
-	SalaryAmount  *float64        `json:"salary_amount,omitempty"`
-	SalaryCadence string          `json:"salary_cadence"` // monthly | hourly | per_shift
-	Schedule      json.RawMessage `json:"schedule"`       // weekly template, {"0":{"start","end"},…}
-	UserID        *uuid.UUID      `json:"user_id,omitempty"`
-	UserEmail     *string         `json:"user_email,omitempty"` // linked team-member account (display only)
-	UserName      *string         `json:"user_name,omitempty"`
-	Notes         string          `json:"notes"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
-	DocCount      int             `json:"doc_count"`
+	AutoDeactivatedOn *string         `json:"auto_deactivated_on,omitempty"` // "YYYY-MM-DD"
+	SalaryAmount      *float64        `json:"salary_amount,omitempty"`
+	SalaryCadence     string          `json:"salary_cadence"` // monthly | hourly | per_shift
+	Schedule          json.RawMessage `json:"schedule"`       // weekly template, {"0":{"start","end"},…}
+	UserID            *uuid.UUID      `json:"user_id,omitempty"`
+	UserEmail         *string         `json:"user_email,omitempty"` // linked team-member account (display only)
+	UserName          *string         `json:"user_name,omitempty"`
+	Notes             string          `json:"notes"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+	DocCount          int             `json:"doc_count"`
 }
 
 // StaffPay is one recorded salary payment (the pay-history ledger, 0033).
@@ -909,7 +909,7 @@ func UploadStaffDocument(store storage.Storage) http.HandlerFunc {
 			t.ID, staffID, docType, label, key, header.Filename, contentType, header.Size, u.ID,
 		).Scan(&d.ID, &d.StaffID, &d.DocType, &d.Label, &d.FileName, &d.MimeType, &d.SizeBytes, &d.CreatedAt); err != nil {
 			// Best-effort cleanup of the orphaned object before failing.
-			_ = store.Delete(r.Context(), key)
+			deleteBlob(r.Context(), store, key)
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
@@ -1030,10 +1030,7 @@ func DeleteStaffDocument(store storage.Storage) http.HandlerFunc {
 		}
 		// Best-effort blob removal — the row is the source of truth, so a
 		// transient storage error shouldn't fail the (already committed) delete.
-		if err := store.Delete(r.Context(), storageKey); err != nil {
-			log.WarnContext(r.Context(), "staff.delete_document.blob_orphaned",
-				"key", storageKey, "err", err.Error())
-		}
+		deleteBlob(r.Context(), store, storageKey)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

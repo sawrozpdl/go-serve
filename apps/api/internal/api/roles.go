@@ -145,10 +145,13 @@ func CreateRole(repo *rbac.Repo) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		_ = audit.Log(r.Context(), tx, audit.Entry{
+		if err := audit.Log(r.Context(), tx, audit.Entry{
 			Action: "create", Entity: "role", EntityID: &role.ID,
 			Summary: "created role " + role.Name,
-		})
+		}); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		writeJSON(w, http.StatusCreated, roleToWire(role))
 	}
 }
@@ -198,10 +201,13 @@ func UpdateRole(repo *rbac.Repo) http.HandlerFunc {
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
-		_ = audit.Log(r.Context(), tx, audit.Entry{
+		if err := audit.Log(r.Context(), tx, audit.Entry{
 			Action: "update", Entity: "role", EntityID: &role.ID,
 			Summary: "updated role " + role.Name,
-		})
+		}); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		writeJSON(w, http.StatusOK, roleToWire(role))
 	}
 }
@@ -236,10 +242,13 @@ func DeleteRole(repo *rbac.Repo) http.HandlerFunc {
 			}
 			return
 		}
-		_ = audit.Log(r.Context(), tx, audit.Entry{
+		if err := audit.Log(r.Context(), tx, audit.Entry{
 			Action: "delete", Entity: "role", EntityID: &id,
 			Summary: "deleted role " + role.Name,
-		})
+		}); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

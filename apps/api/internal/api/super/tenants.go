@@ -3,6 +3,7 @@ package super
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pewssh/cafe-mgmt/api/internal/alert"
 	"github.com/pewssh/cafe-mgmt/api/internal/appctx"
 	"github.com/pewssh/cafe-mgmt/api/internal/audit"
 	"github.com/pewssh/cafe-mgmt/api/internal/billing"
@@ -623,10 +625,12 @@ func parseID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
-// logPlatform writes a platform_audit row, surfacing failures as 500s would be
-// noisy — instead we best-effort log and continue (the mutation already
-// succeeded in the same tx; a failed audit insert would roll it back, so we DO
-// propagate by writing within the tx and ignoring only the error return).
+// logPlatform writes a platform_audit row. The console action it describes has
+// already been carried out in this tx, so a failure is not turned into an error
+// for the operator; it is alerted, because a gap in the platform audit trail
+// must not be silent.
 func logPlatform(r *http.Request, tx pgx.Tx, e audit.PlatformEntry) {
-	_ = audit.LogPlatform(r.Context(), tx, e)
+	if err := audit.LogPlatform(r.Context(), tx, e); err != nil {
+		alert.Fire(r.Context(), slog.LevelError, "platform_audit.write_failed", err, "action", e.Action)
+	}
 }

@@ -121,7 +121,7 @@ func CreateBugReport(store storage.Storage) http.HandlerFunc {
 		var putKeys []string
 		fail := func(code int, kindStr, msg string) {
 			for _, k := range putKeys {
-				_ = store.Delete(r.Context(), k)
+				deleteBlob(r.Context(), store, k)
 			}
 			writeErr(w, code, kindStr, msg)
 		}
@@ -175,7 +175,7 @@ func CreateBugReport(store storage.Storage) http.HandlerFunc {
 			Summary: fmt.Sprintf("reported a %s%s", kind, summarySuffix(title)),
 		}); err != nil {
 			for _, k := range putKeys {
-				_ = store.Delete(r.Context(), k)
+				deleteBlob(r.Context(), store, k)
 			}
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
