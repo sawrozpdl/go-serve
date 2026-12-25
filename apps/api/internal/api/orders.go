@@ -79,6 +79,10 @@ type Order struct {
 	// equals total_cents; for open tabs the FE uses (live total − paid) to
 	// decide if a tab is fully paid but still open.
 	PaidCents int64 `json:"paid_cents"`
+	// StayID is set on food ordered to a guest's room (0110); StayHouseTabID is
+	// the account "charge to room" puts it on.
+	StayID         *uuid.UUID `json:"stay_id,omitempty"`
+	StayHouseTabID *uuid.UUID `json:"stay_house_tab_id,omitempty"`
 }
 
 type OrderItem struct {
@@ -137,8 +141,9 @@ func ListOrders(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(s.items_ready, 0),
 		       COALESCE(s.items_served, 0),
 		       COALESCE(s.items_total, 0),
-		       COALESCE(p.paid_cents, 0)
+		       COALESCE(p.paid_cents, 0), o.stay_id, sy.house_tab_id
 		FROM orders o
+		LEFT JOIN stays sy ON sy.id = o.stay_id
 		LEFT JOIN service_tables st ON st.id = o.service_table_id
 		LEFT JOIN LATERAL (
 		  SELECT
@@ -182,7 +187,7 @@ func ListOrders(w http.ResponseWriter, r *http.Request) {
 			&o.SubtotalCents, &o.DiscountCents, &o.TaxCents, &o.ServiceChargeCents, &o.TotalCents,
 			&o.LiveSubtotalCents,
 			&o.ItemsPending, &o.ItemsInProgress, &o.ItemsReady, &o.ItemsServed, &o.ItemsTotal,
-			&o.PaidCents); err != nil {
+			&o.PaidCents, &o.StayID, &o.StayHouseTabID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
@@ -211,14 +216,17 @@ func GetOrder(w http.ResponseWriter, r *http.Request) {
 		       o.order_type,
 		       o.status::text, o.opened_by_user_id, o.opened_at,
 		       o.closed_at, o.notes,
-		       o.subtotal_cents, o.discount_cents, o.tax_cents, o.service_charge_cents, o.total_cents
+		       o.subtotal_cents, o.discount_cents, o.tax_cents, o.service_charge_cents, o.total_cents,
+		       o.stay_id, sy.house_tab_id
 		FROM orders o
 		LEFT JOIN service_tables st ON st.id = o.service_table_id
+		LEFT JOIN stays sy ON sy.id = o.stay_id
 		WHERE o.id = $1
 	`, id).Scan(&o.ID, &o.ServiceTableID, &o.ServiceTableName, &o.TableLabel,
 		&o.IsStaffMeal, &o.OrderType, &o.Status,
 		&o.OpenedByUserID, &o.OpenedAt, &o.ClosedAt, &o.Notes,
-		&o.SubtotalCents, &o.DiscountCents, &o.TaxCents, &o.ServiceChargeCents, &o.TotalCents)
+		&o.SubtotalCents, &o.DiscountCents, &o.TaxCents, &o.ServiceChargeCents, &o.TotalCents,
+		&o.StayID, &o.StayHouseTabID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "not_found", "")
 		return
@@ -330,9 +338,20 @@ func OpenOrder(hub *realtime.Hub) http.HandlerFunc {
 			// so an older client that has never heard of the field keeps
 			// working and keeps producing correct rows.
 			OrderType string `json:"order_type"`
+			// StayID opens (or rejoins) the running tab of an occupied room.
+			StayID *uuid.UUID `json:"stay_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		if body.StayID != nil {
+			if body.ServiceTableID != nil || body.StaffMeal || body.LegacyStaffID != nil {
+				writeErr(w, http.StatusBadRequest, "bad_request",
+					"a room order is not on a table and is not a staff meal")
+				return
+			}
+			openRoomOrder(w, r, hub, *body.StayID, body.Notes)
 			return
 		}
 		body.TableLabel = strings.TrimSpace(body.TableLabel)
@@ -1390,10 +1409,10 @@ func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
 
 		// Source must exist + be open.
 		var status string
-		var srcTable *uuid.UUID
+		var srcTable, srcStay *uuid.UUID
 		if err := tx.QueryRow(r.Context(),
-			`SELECT status::text, service_table_id FROM orders WHERE id = $1`, orderID,
-		).Scan(&status, &srcTable); err != nil {
+			`SELECT status::text, service_table_id, stay_id FROM orders WHERE id = $1`, orderID,
+		).Scan(&status, &srcTable, &srcStay); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeErr(w, http.StatusNotFound, "not_found", "order not found")
 				return
@@ -1403,6 +1422,13 @@ func MoveOrder(hub *realtime.Hub) http.HandlerFunc {
 		}
 		if status != "open" {
 			writeErr(w, http.StatusConflict, "order_not_open", "only an open tab can be moved")
+			return
+		}
+		// Anything may be moved INTO a room's tab, but a room's own tab stays with
+		// the room: elsewhere it would drop off the guest's bill.
+		if srcStay != nil {
+			writeErr(w, http.StatusConflict, "room_order",
+				"this order belongs to a room — to move the guest, change their room on the Stays page")
 			return
 		}
 

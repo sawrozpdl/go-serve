@@ -34,6 +34,8 @@ const (
 	FeatureInventory       FeatureKey = "inventory"
 	FeatureMenuImport      FeatureKey = "menu_import"
 	FeatureThermalPrinting FeatureKey = "thermal_printing"
+	// FeatureStays is rooms for a small lodge with a restaurant (0110).
+	FeatureStays FeatureKey = "stays"
 	// Growth & Marketing.
 	FeatureQRRewards FeatureKey = "qr_rewards"
 	// FeatureMCPConnect lets an owner point their OWN AI assistant at their café.
@@ -95,6 +97,8 @@ var Registry = []FeatureDef{
 	{Key: FeatureInventory, Label: "Inventory", Desc: "Stock levels, movements, adjustments, pack rules and low-stock alerts.", Group: GroupOperations},
 	{Key: FeatureMenuImport, Label: "Bulk Menu Import", Desc: "Import categories and items in one step from an AI-parsed menu.", Group: GroupOperations},
 	{Key: FeatureThermalPrinting, Label: "Thermal Printing", Desc: "Network/thermal printer setup for kitchen dockets and receipts.", Group: GroupOperations},
+	// stays is opt-in: a café with no rooms should never see a Rooms screen.
+	{Key: FeatureStays, Label: "Stays", Desc: "Rooms and guests for a small lodge: order food to a room, add nights, and settle one bill at checkout. Off by default; enable per café.", Group: GroupOperations, DefaultOff: true},
 	// qr_rewards is opt-in like audit_logs: it puts a world-readable page on the
 	// café's slug and hands out real discounts, so it is never on by accident.
 	{Key: FeatureQRRewards, Label: "QR Rewards", Desc: "A café-wide QR guests scan to play a quick game and win a reward the cashier applies at the till. Off by default; enable per café.", Group: GroupGrowth, DefaultOff: true},

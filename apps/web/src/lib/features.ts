@@ -69,6 +69,11 @@ export const KNOWN_FEATURES: Record<string, { label: string; desc: string; group
     desc: 'Network/thermal printer setup for kitchen dockets and receipts.',
     group: 'Operations',
   },
+  stays: {
+    label: 'Stays',
+    desc: 'Rooms and guests for a small lodge: order food to a room, add nights, and settle one bill at checkout. Off by default; enable per café.',
+    group: 'Operations',
+  },
   qr_rewards: {
     label: 'QR Rewards',
     desc: 'A café-wide QR guests scan to play a quick game and win a reward the cashier applies at the till. Off by default; enable per café.',

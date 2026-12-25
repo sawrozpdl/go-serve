@@ -293,6 +293,9 @@ func gatherCredit(ctx context.Context, q Querier, now time.Time) ([]CreditTab, e
 		   WHERE s.house_tab_id = ht.id AND s.reversed_at IS NULL AND s.kind = 'payment')
 		FROM house_tabs ht
 		WHERE ht.deleted_at IS NULL
+		  -- Not guests still in their room: they pay at checkout (0110).
+		  AND NOT EXISTS (SELECT 1 FROM stays st
+		                  WHERE st.house_tab_id = ht.id AND NOT st.left_on_credit)
 		ORDER BY 3 DESC
 		LIMIT `+itoa(MaxCreditTabs))
 	if err != nil {
@@ -424,6 +427,9 @@ func gatherCoverage(ctx context.Context, q Querier, tz string, in *Inputs) error
 		FROM order_items oi
 		JOIN orders o ON o.id = oi.order_id
 		WHERE `+ClosedOrdersInWindow+` AND oi.voided_at IS NULL
+		  -- A room night has no recipe cost to be missing (0110).
+		  AND NOT EXISTS (SELECT 1 FROM menu_items mi
+		                  WHERE mi.id = oi.menu_item_id AND mi.system_key IS NOT NULL)
 	`, cur.From, cur.To).Scan(
 		&in.CostCoverage.KnownCents, &in.CostCoverage.TotalCents, &in.Window.LineCount,
 	); err != nil {

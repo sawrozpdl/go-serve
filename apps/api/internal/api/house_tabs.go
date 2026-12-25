@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,6 +108,10 @@ func ListHouseTabs(w http.ResponseWriter, r *http.Request) {
 		                 WHERE p.house_tab_id = ht.id AND p.method = 'house_tab'), 0)::int AS charge_count
 		FROM house_tabs ht
 		WHERE ht.deleted_at IS NULL
+		  -- A guest's room account lives on the Stays page. It only becomes a
+		  -- credit account here if they left owing money (0110).
+		  AND NOT EXISTS (SELECT 1 FROM stays st
+		                  WHERE st.house_tab_id = ht.id AND NOT st.left_on_credit)
 		ORDER BY ht.is_active DESC, lower(ht.name)
 	`)
 	if err != nil {
@@ -498,8 +503,6 @@ func CreateHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "invalid id")
 		return
 	}
-	user, _ := appctx.UserFromContext(r.Context())
-	t, _ := appctx.TenantFromContext(r.Context())
 
 	var body struct {
 		AmountCents   int64  `json:"amount_cents"`
@@ -511,19 +514,12 @@ func CreateHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "amount_cents > 0 required")
 		return
 	}
-	body.PaymentMethod = strings.ToLower(strings.TrimSpace(body.PaymentMethod))
-	if body.PaymentMethod == "online" {
-		body.PaymentMethod = "other"
-	}
-	switch body.PaymentMethod {
-	// cash → drawer/cash account; other (online) → online account;
-	// bank → bank account. accounts.go folds each into its bucket by method.
-	case "cash", "bank", "esewa", "khalti", "card", "other":
-	default:
-		writeErr(w, http.StatusBadRequest, "bad_method",
-			"payment_method must be cash|online|bank (or eSewa/Khalti/card for legacy)")
+	method, err := collectionMethod(body.PaymentMethod)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_method", err.Error())
 		return
 	}
+	body.PaymentMethod = method
 
 	log := appctx.Logger(r.Context())
 	log.DebugContext(r.Context(), "house_tabs.create_settlement",
@@ -533,15 +529,8 @@ func CreateHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 
 	tx := appctx.Tx(r.Context())
 
-	// Validate tab exists — and lock it. FOR UPDATE serialises concurrent
-	// settlements of the same tab: without it two requests both read the same
-	// outstanding balance, both pass the overpayment guard below, and the tab
-	// goes negative. Reversal exists now, but a race that needs reversing is
-	// still a race worth preventing.
-	var exists int
-	if err := tx.QueryRow(r.Context(),
-		`SELECT 1 FROM house_tabs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id,
-	).Scan(&exists); err != nil {
+	balance, err := lockHouseTab(r.Context(), tx, id)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeErr(w, http.StatusNotFound, "not_found", "")
 			return
@@ -553,16 +542,6 @@ func CreateHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 	// Reject overpayment — a settlement that would push the balance
 	// negative is almost always a mistake (typo in the count or a
 	// stale page) and there's no "give change back" workflow here.
-	var balance int64
-	if err := tx.QueryRow(r.Context(), `
-		SELECT
-		  COALESCE((SELECT SUM(amount_cents) FROM payments WHERE house_tab_id = $1 AND method = 'house_tab'), 0)
-		  - COALESCE((SELECT SUM(amount_cents) FROM house_tab_settlements
-		               WHERE house_tab_id = $1 AND reversed_at IS NULL), 0)
-	`, id).Scan(&balance); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
 	if body.AmountCents > balance {
 		writeErr(w, http.StatusConflict, "overpayment",
 			"amount exceeds outstanding balance ("+formatPaisa(balance)+
@@ -570,42 +549,78 @@ func CreateHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s, err := recordCollection(r.Context(), tx, id, body.AmountCents, body.PaymentMethod, body.ReferenceNo, body.Notes)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, s)
+}
+
+// collectionMethod checks how money for a credit account arrived.
+// cash → drawer/cash account; other (online) → online account; bank → bank
+// account. accounts.go folds each into its bucket by method.
+func collectionMethod(raw string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(raw))
+	if m == "online" {
+		m = "other"
+	}
+	switch m {
+	case "cash", "bank", "esewa", "khalti", "card", "other":
+		return m, nil
+	}
+	return "", errors.New("payment_method must be cash|online|bank (or eSewa/Khalti/card for legacy)")
+}
+
+// lockHouseTab locks a credit account and returns what it owes. The lock
+// serialises concurrent settlements of the same tab: without it two requests
+// both read the same outstanding balance, both pass the overpayment guard, and
+// the tab goes negative. Reversal exists now, but a race that needs reversing
+// is still a race worth preventing. pgx.ErrNoRows when there is no such account.
+func lockHouseTab(ctx context.Context, tx pgx.Tx, id uuid.UUID) (int64, error) {
+	var one int
+	if err := tx.QueryRow(ctx,
+		`SELECT 1 FROM house_tabs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&one); err != nil {
+		return 0, err
+	}
+	return houseTabBalance(ctx, tx, id)
+}
+
+// recordCollection writes money received against a credit account. The caller
+// holds the account (lockHouseTab) and has checked the amount against it.
+func recordCollection(
+	ctx context.Context, tx pgx.Tx, tabID uuid.UUID, amountCents int64, method, referenceNo, notes string,
+) (HouseTabSettlement, error) {
+	user, _ := appctx.UserFromContext(ctx)
+	t, _ := appctx.TenantFromContext(ctx)
+	var s HouseTabSettlement
+
 	// Stamp the settlement with the open shift when there is one, so the
 	// day's live drawer reconciliation includes cash settlements. When no
 	// shift is open we still record it (shift_id NULL): the amount lands in
 	// the cash/online/bank account balance regardless of shift — it just
 	// isn't attributed to a drawer session.
-	shiftID, err := lockOpenShiftID(r.Context())
+	shiftID, err := lockOpenShiftID(ctx)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+		return s, err
 	}
 	var shiftPtr *uuid.UUID
 	if shiftID != uuid.Nil {
 		shiftPtr = &shiftID
 	}
-
-	var s HouseTabSettlement
-	err = tx.QueryRow(r.Context(), `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO house_tab_settlements
 		  (tenant_id, house_tab_id, amount_cents, payment_method, reference_no, notes, recorded_by_user_id, shift_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, amount_cents, payment_method::text, reference_no, notes, recorded_at
-	`, t.ID, id, body.AmountCents, body.PaymentMethod, body.ReferenceNo, body.Notes, user.ID, shiftPtr).Scan(
-		&s.ID, &s.AmountCents, &s.PaymentMethod, &s.ReferenceNo, &s.Notes, &s.RecordedAt)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+	`, t.ID, tabID, amountCents, method, referenceNo, notes, user.ID, shiftPtr).Scan(
+		&s.ID, &s.AmountCents, &s.PaymentMethod, &s.ReferenceNo, &s.Notes, &s.RecordedAt); err != nil {
+		return s, err
 	}
-	if err := audit.Log(r.Context(), tx, audit.Entry{
-		Action: "settle", Entity: "house_tab", EntityID: &id,
-		Summary: fmt.Sprintf("settled %s on house tab (%s)",
-			audit.Money(body.AmountCents), body.PaymentMethod),
-	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, s)
+	return s, audit.Log(ctx, tx, audit.Entry{
+		Action: "settle", Entity: "house_tab", EntityID: &tabID,
+		Summary: fmt.Sprintf("settled %s on house tab (%s)", audit.Money(amountCents), method),
+	})
 }
 
 // =========================================================================
@@ -700,6 +715,21 @@ func ReverseHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+
+	// Money taken back from a guest who already checked out is money they owe
+	// again. Their account was put away at checkout, so bring it back as an
+	// ordinary credit account; otherwise the debt would be on no screen at all.
+	if _, err := tx.Exec(r.Context(), `
+		WITH owed AS (
+		  UPDATE stays SET left_on_credit = true
+		  WHERE house_tab_id = $1 AND checked_out_at IS NOT NULL AND NOT left_on_credit
+		  RETURNING house_tab_id
+		)
+		UPDATE house_tabs SET is_active = true, archived_at = NULL
+		WHERE id IN (SELECT house_tab_id FROM owed)`, tabID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}

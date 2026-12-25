@@ -67,6 +67,11 @@
       "description": "Stakeholder running ledgers"
     },
     {
+      "key": "stay",
+      "label": "Stays",
+      "description": "Rooms, guests and checkout bills"
+    },
+    {
       "key": "finance",
       "label": "Cafe finance",
       "description": "Owner ledger, investments, payouts (owner-only by default)"
@@ -624,6 +629,20 @@
       "description": "Dismiss, snooze, or accept a finding with a date to review it"
     },
     {
+      "key": "stay:read",
+      "resource": "stay",
+      "action": "read",
+      "label": "View rooms and guests",
+      "description": "See which rooms are occupied, by whom, and what each guest owes"
+    },
+    {
+      "key": "stay:manage",
+      "resource": "stay",
+      "action": "manage",
+      "label": "Run stays",
+      "description": "Set up rooms, check guests in and out, add nights, and take payment for a stay"
+    },
+    {
       "key": "mcp:read",
       "resource": "mcp",
       "action": "read",
@@ -819,6 +838,7 @@
         "transfer:*",
         "expense:*",
         "house_tab:*",
+        "stay:*",
         "staff:*",
         "outlet:*",
         "engage:*",
@@ -854,6 +874,7 @@
         "engage:read",
         "engage:redeem",
         "kitchen:read",
+        "stay:read",
         "outlet:read",
         "tenant:read",
         "gdpr:export",

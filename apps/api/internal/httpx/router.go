@@ -584,6 +584,27 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 			r.With(auth.Require("tenant:upload_logo")).Post("/tenant/logo", api.UploadLogo(store))
 			r.With(auth.Require("tenant:upload_logo")).Post("/tenant/receipt-image", api.UploadReceiptImage(store))
 
+			// Stays: rooms, guests, and one bill at checkout (0110). Ordering to a
+			// room goes through POST /orders with stay_id, so a waiter needs no
+			// more than they already have to take a room's order.
+			r.Route("/stays", func(r chi.Router) {
+				r.Use(billing.RequireFeature(billing.FeatureStays))
+				r.With(auth.Require("stay:read")).Get("/rooms", api.ListStayRooms)
+				r.With(auth.Require("stay:manage")).Post("/rooms", api.CreateStayRoom)
+				r.With(auth.Require("stay:manage")).Patch("/rooms/{id}", api.UpdateStayRoom(hub))
+				r.With(auth.Require("stay:manage")).Delete("/rooms/{id}", api.DeleteStayRoom)
+				r.With(auth.Require("stay:read")).Get("/", api.ListStays)
+				r.With(auth.Require("stay:manage")).Post("/", api.CheckInStay(hub))
+				r.With(auth.Require("stay:read")).Get("/{id}", api.GetStay)
+				r.With(auth.Require("stay:manage")).Patch("/{id}", api.UpdateStay(hub))
+				r.With(auth.Require("stay:manage")).Post("/{id}/nights", api.AddStayNights(hub))
+				r.With(auth.Require("stay:manage")).Delete("/{id}/nights/{orderId}", api.RemoveStayNights(hub))
+				r.With(auth.Require("stay:manage")).Post("/{id}/payments", api.CollectStayPayment(hub))
+				r.With(auth.Require("stay:manage")).Post("/{id}/payments/{settlementId}/reverse", api.ReverseStayPayment(hub))
+				r.With(auth.Require("stay:manage")).Post("/{id}/checkout", api.CheckOutStay(hub))
+				r.With(auth.Require("stay:manage")).Post("/{id}/cancel", api.CancelStay(hub))
+			})
+
 			// House tabs (stakeholder running ledgers). Gated feature — the
 			// order-settle "charge to tab" option degrades gracefully on the FE
 			// when the plan lacks it (the tab list here 403s).

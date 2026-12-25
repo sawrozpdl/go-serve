@@ -217,6 +217,31 @@ func RecordPayment(hub *realtime.Hub) http.HandlerFunc {
 			return
 		}
 
+		// House-tab charge: the tab must be real and active, and stay that way
+		// until this commits. The share lock makes a guest's checkout wait for a
+		// meal being charged to their room, and makes this wait for a checkout;
+		// without it the charge could land on an account that was just settled
+		// and put away. Taken before the shift, per locks.go.
+		if body.Method == "house_tab" {
+			var active bool
+			if err := tx.QueryRow(r.Context(),
+				`SELECT is_active FROM house_tabs WHERE id = $1 AND deleted_at IS NULL FOR SHARE`,
+				*body.HouseTabID,
+			).Scan(&active); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					writeErr(w, http.StatusBadRequest, "bad_request", "house tab not found")
+					return
+				}
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+			if !active {
+				writeErr(w, http.StatusConflict, "house_tab_inactive",
+					"this house tab is archived — reactivate it before charging to it")
+				return
+			}
+		}
+
 		// Look up the open shift. Every real-time collection (cash, online, …)
 		// REQUIRES an open shift so takings land in a shift report; only a
 		// house-tab charge is exempt — it's a collect-later credit entry, not
@@ -234,27 +259,6 @@ func RecordPayment(hub *realtime.Hub) http.HandlerFunc {
 		var shiftPtr *uuid.UUID
 		if shiftID != uuid.Nil {
 			shiftPtr = &shiftID
-		}
-
-		// House-tab charge: validate the tab is real and active.
-		if body.Method == "house_tab" {
-			var active bool
-			if err := tx.QueryRow(r.Context(),
-				`SELECT is_active FROM house_tabs WHERE id = $1 AND deleted_at IS NULL`,
-				*body.HouseTabID,
-			).Scan(&active); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					writeErr(w, http.StatusBadRequest, "bad_request", "house tab not found")
-					return
-				}
-				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-				return
-			}
-			if !active {
-				writeErr(w, http.StatusConflict, "house_tab_inactive",
-					"this house tab is archived — reactivate it before charging to it")
-				return
-			}
 		}
 
 		p := Payment{}
@@ -682,69 +686,10 @@ func CloseOrder(hub *realtime.Hub) http.HandlerFunc {
 			return
 		}
 
-		// Voiding a dish after discounting it can leave the discount bigger than
-		// what is left to discount. The total is already 0 either way, so the bill
-		// closes; the discount is trimmed to what it actually took off, so the
-		// stored columns and the discount rows still add up.
-		if err := trimExcessDiscount(r.Context(), tx, orderID, &q); err != nil {
+		if err := finishSale(r.Context(), hub, t.ID, orderID, serviceTableID, &q); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
-
-		if _, err := tx.Exec(r.Context(), `
-			UPDATE orders
-			SET status               = 'closed',
-			    closed_at            = now(),
-			    subtotal_cents       = $2,
-			    discount_cents       = $3,
-			    service_charge_cents = $4,
-			    tax_cents            = $5,
-			    total_cents          = $6
-			WHERE id = $1 AND status = 'open'
-		`, orderID, q.SubtotalCents, q.DiscountCents, q.ServiceChargeCents, q.TaxCents, q.TotalCents); err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
-
-		// Mark the table dirty so it requires cleaning before next tab.
-		// Tenants with autoCleanTables enabled skip the dirty hop entirely
-		// (no separate "mark clean" click) and go straight back to free.
-		if serviceTableID != nil {
-			nextStatus := "dirty"
-			if loadTenantPreferences(r.Context(), t.ID).AutoCleanTables {
-				nextStatus = "free"
-			}
-			_, _ = tx.Exec(r.Context(),
-				`UPDATE service_tables SET status = $2::service_table_status WHERE id = $1 AND status = 'occupied'`,
-				*serviceTableID, nextStatus)
-		}
-
-		// Auto-decrement inventory for any linked menu items.
-		user, _ := appctx.UserFromContext(r.Context())
-		if err := DecrementInventoryForOrder(r.Context(), orderID, t.ID, user.ID); err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error",
-				"inventory decrement failed: "+err.Error())
-			return
-		}
-
-		if err := audit.Log(r.Context(), tx, audit.Entry{
-			Action: "close", Entity: "order", EntityID: &orderID,
-			Summary: fmt.Sprintf("closed order (%s)", audit.Money(q.TotalCents)),
-		}); err != nil {
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
-
-		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
-			Topic:  realtime.TopicOrders,
-			Action: "order.closed",
-			Ref:    map[string]any{"order_id": orderID.String(), "total_cents": q.TotalCents},
-		})
-		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
-			Topic:  realtime.TopicTables,
-			Action: "table.freed",
-			Ref:    map[string]any{"order_id": orderID.String(), "service_table_id": ifNotNilUUID(serviceTableID)},
-		})
 
 		writeJSON(w, http.StatusOK, q)
 	}
@@ -753,6 +698,77 @@ func CloseOrder(hub *realtime.Hub) http.HandlerFunc {
 // =========================================================================
 // helpers
 // =========================================================================
+
+// finishSale turns an open, fully paid order into a sale: stamps its totals,
+// releases the table, takes the stock off the shelf, and tells every screen.
+// The caller holds the order row and has already checked the balance is zero.
+// Every sale closes through here, whether a person settled it at the till or a
+// room night was added to a guest's bill.
+func finishSale(
+	ctx context.Context, hub *realtime.Hub, tenantID, orderID uuid.UUID, serviceTableID *uuid.UUID, q *CloseQuote,
+) error {
+	tx := appctx.Tx(ctx)
+
+	// Voiding a dish after discounting it can leave the discount bigger than
+	// what is left to discount. The total is already 0 either way, so the bill
+	// closes; the discount is trimmed to what it actually took off, so the
+	// stored columns and the discount rows still add up.
+	if err := trimExcessDiscount(ctx, tx, orderID, q); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE orders
+		SET status               = 'closed',
+		    closed_at            = now(),
+		    subtotal_cents       = $2,
+		    discount_cents       = $3,
+		    service_charge_cents = $4,
+		    tax_cents            = $5,
+		    total_cents          = $6
+		WHERE id = $1 AND status = 'open'
+	`, orderID, q.SubtotalCents, q.DiscountCents, q.ServiceChargeCents, q.TaxCents, q.TotalCents); err != nil {
+		return err
+	}
+
+	// Mark the table dirty so it requires cleaning before next tab.
+	// Tenants with autoCleanTables enabled skip the dirty hop entirely
+	// (no separate "mark clean" click) and go straight back to free.
+	if serviceTableID != nil {
+		nextStatus := "dirty"
+		if loadTenantPreferences(ctx, tenantID).AutoCleanTables {
+			nextStatus = "free"
+		}
+		_, _ = tx.Exec(ctx,
+			`UPDATE service_tables SET status = $2::service_table_status WHERE id = $1 AND status = 'occupied'`,
+			*serviceTableID, nextStatus)
+	}
+
+	// Auto-decrement inventory for any linked menu items.
+	user, _ := appctx.UserFromContext(ctx)
+	if err := DecrementInventoryForOrder(ctx, orderID, tenantID, user.ID); err != nil {
+		return fmt.Errorf("inventory decrement failed: %w", err)
+	}
+
+	if err := audit.Log(ctx, tx, audit.Entry{
+		Action: "close", Entity: "order", EntityID: &orderID,
+		Summary: fmt.Sprintf("closed order (%s)", audit.Money(q.TotalCents)),
+	}); err != nil {
+		return err
+	}
+
+	hub.BroadcastAfterCommit(ctx, tenantID, realtime.Event{
+		Topic:  realtime.TopicOrders,
+		Action: "order.closed",
+		Ref:    map[string]any{"order_id": orderID.String(), "total_cents": q.TotalCents},
+	})
+	hub.BroadcastAfterCommit(ctx, tenantID, realtime.Event{
+		Topic:  realtime.TopicTables,
+		Action: "table.freed",
+		Ref:    map[string]any{"order_id": orderID.String(), "service_table_id": ifNotNilUUID(serviceTableID)},
+	})
+	return nil
+}
 
 // staffMealCostCents values a staff meal at what the food cost the cafe, not at
 // what it would have sold for. unit_cost_cents is snapshotted onto each line at
@@ -778,20 +794,12 @@ func staffMealCostCents(ctx context.Context, orderID uuid.UUID) (int64, error) {
 func buildQuote(ctx context.Context, orderID uuid.UUID) (CloseQuote, error) {
 	tx := appctx.Tx(ctx)
 
-	var t struct {
-		ServicePct string
-		VatPct     string
-		VatMode    string
-	}
-	if err := tx.QueryRow(ctx, `
-		SELECT t.service_charge_pct::text, t.vat_pct::text, t.vat_mode
-		FROM orders o JOIN tenants t ON t.id = o.tenant_id
-		WHERE o.id = $1
-	`, orderID).Scan(&t.ServicePct, &t.VatPct, &t.VatMode); err != nil {
+	q := CloseQuote{}
+
+	var orderExists int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM orders WHERE id = $1`, orderID).Scan(&orderExists); err != nil {
 		return CloseQuote{}, err
 	}
-
-	q := CloseQuote{ServiceChargePct: t.ServicePct, VatPct: t.VatPct, VatMode: t.VatMode}
 
 	if err := tx.QueryRow(ctx, `
 		SELECT COALESCE(SUM(qty * unit_price_cents), 0)::bigint
@@ -817,13 +825,29 @@ func buildQuote(ctx context.Context, orderID uuid.UUID) (CloseQuote, error) {
 		return CloseQuote{}, err
 	}
 
-	q.ServiceChargeCents = pctOf(q.SubtotalCents, t.ServicePct)
+	if err := applyTenantRates(ctx, &q); err != nil {
+		return CloseQuote{}, err
+	}
+	return q, nil
+}
+
+// applyTenantRates fills in service charge, VAT, total and balance from the
+// subtotal, discount and payments already in q, using this café's settings.
+func applyTenantRates(ctx context.Context, q *CloseQuote) error {
+	if err := appctx.Tx(ctx).QueryRow(ctx, `
+		SELECT service_charge_pct::text, vat_pct::text, vat_mode
+		FROM tenants WHERE id = current_tenant_id()
+	`).Scan(&q.ServiceChargePct, &q.VatPct, &q.VatMode); err != nil {
+		return err
+	}
+
+	q.ServiceChargeCents = pctOf(q.SubtotalCents, q.ServiceChargePct)
 	// base = the customer-facing amount before VAT is applied/extracted.
 	base := q.SubtotalCents - q.DiscountCents + q.ServiceChargeCents
 	if base < 0 {
 		base = 0
 	}
-	switch t.VatMode {
+	switch q.VatMode {
 	case "none":
 		// No VAT: total is just the base.
 		q.TaxCents = 0
@@ -832,13 +856,13 @@ func buildQuote(ctx context.Context, orderID uuid.UUID) (CloseQuote, error) {
 		// Prices already include VAT: total IS the base, and we extract the
 		// embedded VAT portion for the bill/records.
 		q.TotalCents = base
-		q.TaxCents = pctInclusive(base, t.VatPct)
+		q.TaxCents = pctInclusive(base, q.VatPct)
 	default: // "exclusive" — VAT added on top (legacy behavior).
-		q.TaxCents = pctOf(base, t.VatPct)
+		q.TaxCents = pctOf(base, q.VatPct)
 		q.TotalCents = base + q.TaxCents
 	}
 	q.BalanceCents = q.TotalCents - q.PaidCents
-	return q, nil
+	return nil
 }
 
 // pctOf computes round(amount * pct / 100) using integer math. pct comes
