@@ -76,10 +76,10 @@ OTP-send failure. Adding an alert to a swallow site is now one line: `alert.Fire
 - [x] Wired: `otp.send_failed`/`send_panic`/`no_mailer_configured` + OTP rate-limit fail-open; `shift_summary.send_failed`/`panic`
 - [x] Custom `recoverer` (structured `http.panic` + stack) replaces chi's stderr dump; single 5xx alert path in `slogRequest`
 - [x] CloudWatch metric filters + SNS email alarms (`setup-alerts.sh`)
-- [ ] **Second wave** (each a one-line `alert.Fire`): `roles.go` swallowed `audit.Log` (148/201/239) — also make non-silent like other call sites; super `logPlatform` discarded error (`super/tenants.go:493`); legacy `auditEvent` silent insert (`audit_helper.go:14`)
-- [ ] S3 orphan-blob cleanup failures (`staff.go:729`, `bugreport.go:124/178`) — currently `_ = store.Delete(...)`
-- [ ] WS backpressure client drops (`realtime/hub.go:133`) — live screens silently stop updating
-- [ ] `billing.NotifyAttention` no-op needs a scheduled sweep to drive trial-expired / past-due alerts (no caller today)
+- [x] **Second wave**, done 2026-12-25 (each a one-line `alert.Fire`): `roles.go` swallowed `audit.Log` (148/201/239) — also make non-silent like other call sites; super `logPlatform` discarded error (`super/tenants.go:493`); legacy `auditEvent` silent insert (`audit_helper.go:14`)
+- [x] S3 orphan-blob cleanup failures now raise `storage.blob_orphaned` (2026-12-25)
+- [x] WS backpressure client drops now raise `ws.backpressure_drop` (2026-12-25)
+- [x] `billing.NotifyAttention` was a placeholder for the nightly digest, which exists (`jobs/digest.go`)
 
 ## Workstream 8 — Money accuracy (2026-07-25)
 
@@ -320,6 +320,9 @@ Second pass — the remaining audit items:
 
 ## Workstream 10 — Nightly snapshot writes zeros (2026-08-25)
 
+**FIXED 2026-12-25** with option 2 below (counts run per café, with its tenant
+context set). Rows written before the fix stay 0: they cannot be rebuilt.
+
 Found while building the insight brief job, and NOT fixed there — it is a
 separate bug in separate code, and fixing it changes what the /super console
 shows.
@@ -360,6 +363,43 @@ old rows stay zero and only new ones become correct.
 self-gate on it. It does NOT open a plain `tenant_id = current_tenant_id()`
 policy.** That distinction is what this bug is, and it is worth remembering
 before writing the next cross-tenant job.
+
+## Workstream 11 — Reliability pass, Stays and marketing (2026-12-25)
+
+Four stacked branches, each on top of the last: `fix/reliability`, `feat/stays`,
+`landing/live-demo`, `marketing/reels`. Merge them in that order.
+
+**Fixed** (details in the commit messages)
+
+- [x] `/ws` was under the 60 s request timeout, so every live screen dropped once a minute; a drop during a broadcast could panic
+- [x] Changes to a bill or shift that is being closed at the same moment (row locks, two-transaction tests)
+- [x] Half-saved changes after a refusal, because a 4xx still commits
+- [x] Order lines lost, hidden or doubled when the connection fails, on web and phone
+- [x] Parallel login-code guesses shared one attempt
+- [x] The AI assistant connector was sold but had no screen
+- [x] Landing claims the product did not meet: unlimited tables, self-serve export, choice of currency, custom domain, API and webhooks, splitting a bill by person
+
+**Added**
+
+- [x] Stays: rooms, guests, orders to a room, nights, one bill at checkout. Feature key `stays`, off by default. Migration 0110
+
+**Before or while deploying**
+
+- [ ] Set `TRUSTED_IP_HEADER=CF-Connecting-IP` on the box, or rate limits keep seeing the proxy's address
+- [ ] Set `PUBLIC_API_URL`, or the connector card cannot show a full link
+- [ ] The `ird-compliance` branch holds migrations 0100 to 0109. Goose refuses versions older than the newest applied, so once 0110 is live they must be renumbered. Its bill numbers must also be issued in `finishSale`, which now closes both ordinary bills and room nights
+- [ ] Decide which plan includes Stays; until then switch it on per café in the super console
+- [ ] Try the phone's Stays screens on a real device; they have only been tested in jest
+
+**Backlog, from the market research**
+
+- [ ] Payment proof: a QR payment stays "not verified" until someone confirms the money arrived; shift close lists the rest
+- [ ] Split a bill by person or by item, always adding up to the original
+- [ ] "We're out of milk": one tap marks everything that uses it as sold out, on the till and the QR menu
+- [ ] Kitchen screen: batch counts, late-ticket colours, and what changed on an edited ticket
+- [ ] Send receipts and credit reminders through the phone's own share sheet, in Nepali or English
+- [ ] Guest QR menu: large text, Nepali labels, search, call the waiter
+- [ ] Self-serve export of a café's records. The site now says "ask us", which is a promise to keep by hand until this exists
 
 ## Verification gates
 
