@@ -255,9 +255,10 @@ func CreateStockTransfer(pool *pgxpool.Pool, repo *rbac.Repo) http.HandlerFunc {
 		}
 		for i, it := range srcs {
 			var destID uuid.UUID
+			var destUnit string
 			err := tx.QueryRow(ctx,
-				`SELECT id FROM inventory_items WHERE lower(name) = lower($1) AND deleted_at IS NULL`, it.name,
-			).Scan(&destID)
+				`SELECT id, sale_unit FROM inventory_items WHERE lower(name) = lower($1) AND deleted_at IS NULL`, it.name,
+			).Scan(&destID, &destUnit)
 			if errors.Is(err, pgx.ErrNoRows) {
 				if !toPerms.Has("inventory:create") {
 					fail(http.StatusForbidden, "forbidden",
@@ -285,6 +286,13 @@ func CreateStockTransfer(pool *pgxpool.Pool, repo *rbac.Repo) http.HandlerFunc {
 				lines[i].CreatedAtDest = true
 			} else if err != nil {
 				fail(http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			} else if !strings.EqualFold(strings.TrimSpace(destUnit), strings.TrimSpace(it.saleUnit)) {
+				// 5 kg sent must not arrive as 5 packets. There is no conversion to
+				// apply, so the units have to agree first.
+				fail(http.StatusConflict, "unit_mismatch",
+					fmt.Sprintf("%s is counted in %s here but in %s at %s — make the units match, then transfer",
+						it.name, it.saleUnit, destUnit, to.Name))
 				return
 			}
 			if _, err := tx.Exec(ctx, `

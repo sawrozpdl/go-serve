@@ -170,6 +170,10 @@ func CreateCashDrop(w http.ResponseWriter, r *http.Request) {
 	tx := appctx.Tx(r.Context())
 
 	// Refuse cash drops on a closed shift — the variance is already stamped.
+	if err := lockShift(r.Context(), tx, shiftID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
 	var closedAt *time.Time
 	if err := tx.QueryRow(r.Context(),
 		`SELECT closed_at FROM shifts WHERE id = $1`, shiftID,
@@ -259,6 +263,10 @@ func DeleteCashDrop(w http.ResponseWriter, r *http.Request) {
 	log.DebugContext(r.Context(), "cash_drops.delete", "shift_id", shiftID, "drop_id", dropID)
 	tx := appctx.Tx(r.Context())
 
+	if err := lockShift(r.Context(), tx, shiftID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
 	var closedAt *time.Time
 	var kind, direction string
 	var expenseID *uuid.UUID

@@ -32,14 +32,14 @@ type ExpenseCategory struct {
 }
 
 type Expense struct {
-	ID                    uuid.UUID  `json:"id"`
-	ExpenseCategoryID     *uuid.UUID `json:"expense_category_id,omitempty"`
-	ExpenseCategoryName   *string    `json:"expense_category_name,omitempty"`
-	Vendor                string     `json:"vendor"`
-	AmountCents           int64      `json:"amount_cents"`
-	PaidAt                time.Time  `json:"paid_at"`
-	PaymentMethod         string     `json:"payment_method"`
-	ReferenceNo           string     `json:"reference_no"`
+	ID                  uuid.UUID  `json:"id"`
+	ExpenseCategoryID   *uuid.UUID `json:"expense_category_id,omitempty"`
+	ExpenseCategoryName *string    `json:"expense_category_name,omitempty"`
+	Vendor              string     `json:"vendor"`
+	AmountCents         int64      `json:"amount_cents"`
+	PaidAt              time.Time  `json:"paid_at"`
+	PaymentMethod       string     `json:"payment_method"`
+	ReferenceNo         string     `json:"reference_no"`
 	// ReceiptURL has existed unused since 0006 and is superseded by Documents —
 	// a bare URL implies a public object, and a supplier bill is not one.
 	ReceiptURL *string `json:"receipt_url,omitempty"`
@@ -49,8 +49,8 @@ type Expense struct {
 	// AISuggestedFields names the fields a model proposed AND the operator
 	// submitted unchanged. Empty on an expense WITH a bill means a human
 	// entered every figure. See 0084.
-	AISuggestedFields []string `json:"ai_suggested_fields,omitempty"`
-	AIModel           string   `json:"ai_model,omitempty"`
+	AISuggestedFields     []string   `json:"ai_suggested_fields,omitempty"`
+	AIModel               string     `json:"ai_model,omitempty"`
 	Notes                 string     `json:"notes"`
 	LinkedInventoryItemID *uuid.UUID `json:"linked_inventory_item_id,omitempty"`
 	LinkedInventoryName   *string    `json:"linked_inventory_name,omitempty"`
@@ -496,7 +496,7 @@ func recordExpense(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, p
 	// 0. Drawer flow needs an open shift.
 	var shiftPtr *uuid.UUID
 	if p.PaidFrom == "drawer" {
-		shiftID, err := findOpenShiftID(ctx)
+		shiftID, err := lockOpenShiftID(ctx)
 		if err != nil {
 			return uuid.Nil, err
 		}
@@ -623,6 +623,9 @@ func reverseExpense(ctx context.Context, tx pgx.Tx, id uuid.UUID) (vendor string
 	// Refuse to delete a drawer-paid expense whose shift is already closed:
 	// the variance was already stamped, so removing the expense would
 	// silently corrupt that closed shift's reconciliation.
+	if err := lockShiftOf(ctx, tx, "expenses", id); err != nil {
+		return "", 0, err
+	}
 	var paidFrom string
 	var shiftClosed *time.Time
 	if err := tx.QueryRow(ctx, `
@@ -630,6 +633,7 @@ func reverseExpense(ctx context.Context, tx pgx.Tx, id uuid.UUID) (vendor string
 		FROM expenses e
 		LEFT JOIN shifts s ON s.id = e.shift_id
 		WHERE e.id = $1 AND e.deleted_at IS NULL
+		FOR UPDATE OF e
 	`, id).Scan(&paidFrom, &shiftClosed, &vendor, &amountCents); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", 0, &expenseError{http.StatusNotFound, "not_found", ""}
@@ -698,7 +702,56 @@ func reverseExpense(ctx context.Context, tx pgx.Tx, id uuid.UUID) (vendor string
 		 WHERE expense_id = $1 AND deleted_at IS NULL`, id); err != nil {
 		return "", 0, fmt.Errorf("failed to clean up the linked payroll row: %w", err)
 	}
+	if err := reverseExpensePurchase(ctx, tx, id, vendor); err != nil {
+		return "", 0, fmt.Errorf("failed to take the purchased stock back out: %w", err)
+	}
 	return vendor, amountCents, nil
+}
+
+// reverseExpensePurchase takes back the stock a deleted stock-purchase expense
+// had added. stock_movements is append-only, so this writes the opposite
+// movement rather than deleting the original: the item's history shows both.
+//
+// The item's last purchase cost goes back to the newest purchase still standing,
+// but only if the reversed one was the newest. Every other expense is a no-op.
+func reverseExpensePurchase(ctx context.Context, tx pgx.Tx, expenseID uuid.UUID, vendor string) error {
+	user, _ := appctx.UserFromContext(ctx)
+	rows, err := tx.Query(ctx, `
+		INSERT INTO stock_movements
+		  (tenant_id, inventory_item_id, delta_units, reason, ref_type, ref_id, notes, by_user_id)
+		SELECT tenant_id, inventory_item_id, -delta_units, 'adjust', 'expense_reversal', $1, $2, $3
+		FROM stock_movements
+		WHERE ref_type = 'expense' AND ref_id = $1 AND reason = 'purchase'
+		RETURNING inventory_item_id
+	`, expenseID, strings.TrimSpace("purchase undone, expense deleted "+vendor), nullUUID(user.ID))
+	if err != nil {
+		return err
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if _, err := tx.Exec(ctx, `
+			UPDATE inventory_items ii
+			SET last_purchase_unit_cost_cents = (
+			  SELECT sm.unit_cost_cents FROM stock_movements sm
+			  LEFT JOIN expenses e ON sm.ref_type = 'expense' AND e.id = sm.ref_id
+			  WHERE sm.inventory_item_id = ii.id AND sm.reason = 'purchase'
+			    AND sm.unit_cost_cents IS NOT NULL AND e.deleted_at IS NULL
+			  ORDER BY sm.at DESC LIMIT 1)
+			WHERE ii.id = $2 AND $1 = (
+			  SELECT sm.ref_id FROM stock_movements sm
+			  LEFT JOIN expenses e ON sm.ref_type = 'expense' AND e.id = sm.ref_id
+			  WHERE sm.inventory_item_id = ii.id AND sm.reason = 'purchase'
+			    AND sm.unit_cost_cents IS NOT NULL
+			    AND (e.deleted_at IS NULL OR e.id = $1) -- e.id = $1 is already deleted here
+			  ORDER BY sm.at DESC LIMIT 1)
+		`, expenseID, item); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func CreateExpense(w http.ResponseWriter, r *http.Request) {
@@ -725,7 +778,7 @@ func CreateExpense(w http.ResponseWriter, r *http.Request) {
 		// Which fields a model proposed AND the operator submitted unchanged.
 		AISuggestedFields []string `json:"ai_suggested_fields"`
 		AIModel           string   `json:"ai_model"`
-		Allocations    []struct {
+		Allocations       []struct {
 			MenuCategoryID uuid.UUID `json:"menu_category_id"`
 			SharePct       string    `json:"share_pct"`
 		} `json:"allocations"`
@@ -1067,6 +1120,10 @@ func UpdateExpense(w http.ResponseWriter, r *http.Request) {
 
 	// Snapshot the current row (locked) so we can validate guards and build
 	// the audit diff against what was actually stored.
+	if err := lockShiftOf(r.Context(), tx, "expenses", id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
 	var old expenseFields
 	var oldCategoryID, linkedItemID *uuid.UUID
 	var paidFrom string
@@ -1116,6 +1173,34 @@ func UpdateExpense(w http.ResponseWriter, r *http.Request) {
 				"this expense has already been (partially) repaid to the owner — "+
 					"changing the amount would orphan those repayments. "+
 					"Record a corrective ledger entry instead.")
+			return
+		}
+	}
+
+	// Raising an expense paid from an owner's cafe cash spends more of what they
+	// hold, so it answers to the same limit as recording one (recordExpense).
+	if amountChanged && paidFrom == "owner_cash" && *body.AmountCents > old.AmountCents {
+		var ownerID uuid.UUID
+		if err := tx.QueryRow(r.Context(),
+			`SELECT owner_id FROM owner_cash_entries WHERE expense_id = $1 AND kind = 'cafe_expense'`, id,
+		).Scan(&ownerID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		name, _, err := lockOwnerForReconcile(r.Context(), ownerID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		held, err := ownerCashHolding(r.Context(), ownerID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if extra := *body.AmountCents - old.AmountCents; extra > held {
+			writeErr(w, http.StatusConflict, "insufficient_holding",
+				fmt.Sprintf("%s is only holding %s more of cafe cash — can't raise this expense by %s",
+					name, audit.Money(held), audit.Money(extra)))
 			return
 		}
 	}
@@ -1208,9 +1293,11 @@ func UpdateExpense(w http.ResponseWriter, r *http.Request) {
 			FROM stock_movements sm
 			WHERE sm.ref_type = 'expense' AND sm.ref_id = $1
 			  AND ii.id = sm.inventory_item_id
-			  AND sm.id = (SELECT id FROM stock_movements
-			               WHERE inventory_item_id = ii.id AND reason = 'purchase'
-			               ORDER BY at DESC LIMIT 1)
+			  AND sm.id = (SELECT p.id FROM stock_movements p
+			               LEFT JOIN expenses pe ON p.ref_type = 'expense' AND pe.id = p.ref_id
+			               WHERE p.inventory_item_id = ii.id AND p.reason = 'purchase'
+			                 AND pe.deleted_at IS NULL
+			               ORDER BY p.at DESC LIMIT 1)
 		`, id); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error",
 				"failed to refresh item cost: "+err.Error())

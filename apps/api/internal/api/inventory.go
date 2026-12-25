@@ -631,13 +631,13 @@ func PutMenuItemLinks(w http.ResponseWriter, r *http.Request) {
 		"menu_item_id", id, "count", len(body.Links))
 	tx := appctx.Tx(r.Context())
 
-	// Replace-all: clear the existing set, then insert the desired one. A bad
-	// row rolls back the whole request transaction.
-	if _, err := tx.Exec(r.Context(),
-		`DELETE FROM menu_item_inventory_link WHERE menu_item_id = $1`, id); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+	// Check every row before touching the stored set: a 4xx still commits, so a
+	// refusal after the DELETE would leave the item with no links at all.
+	type link struct {
+		itemID uuid.UUID
+		qty    string
 	}
+	links := []link{}
 	seen := map[uuid.UUID]bool{}
 	for _, ln := range body.Links {
 		if ln.InventoryItemID == uuid.Nil || seen[ln.InventoryItemID] {
@@ -655,10 +655,20 @@ func PutMenuItemLinks(w http.ResponseWriter, r *http.Request) {
 					ln.QtyConsumedPerSale+")")
 			return
 		}
+		links = append(links, link{ln.InventoryItemID, qty})
+	}
+
+	// Replace-all: clear the existing set, then insert the desired one.
+	if _, err := tx.Exec(r.Context(),
+		`DELETE FROM menu_item_inventory_link WHERE menu_item_id = $1`, id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	for _, ln := range links {
 		if _, err := tx.Exec(r.Context(), `
 			INSERT INTO menu_item_inventory_link (menu_item_id, tenant_id, inventory_item_id, qty_consumed_per_sale)
 			VALUES ($1, $2, $3, $4::numeric)
-		`, id, t.ID, ln.InventoryItemID, qty); err != nil {
+		`, id, t.ID, ln.itemID, ln.qty); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}

@@ -29,12 +29,12 @@ import (
 // =========================================================================
 
 type HouseTab struct {
-	ID              uuid.UUID  `json:"id"`
-	Name            string     `json:"name"`
-	Notes           string     `json:"notes"`
-	ContactPhone    string     `json:"contact_phone"`
-	IsActive        bool       `json:"is_active"`
-	ChargedCents    int64      `json:"charged_cents"`
+	ID           uuid.UUID `json:"id"`
+	Name         string    `json:"name"`
+	Notes        string    `json:"notes"`
+	ContactPhone string    `json:"contact_phone"`
+	IsActive     bool      `json:"is_active"`
+	ChargedCents int64     `json:"charged_cents"`
 	// SettledCents is money that actually arrived (kind='payment').
 	SettledCents int64 `json:"settled_cents"`
 	// WrittenOffCents is credit the cafe gave up on (kind='write_off'). Kept
@@ -42,7 +42,7 @@ type HouseTab struct {
 	// as a collection — see 0082 and money.go's vocabulary.
 	WrittenOffCents int64 `json:"written_off_cents"`
 	// BalanceCents = charged − settled − written off. Both reduce what is owed.
-	BalanceCents int64 `json:"balance_cents"`
+	BalanceCents    int64      `json:"balance_cents"`
 	OpenChargeCount int        `json:"open_charge_count"`
 	CreatedAt       time.Time  `json:"created_at"`
 	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
@@ -575,7 +575,7 @@ func CreateHouseTabSettlement(w http.ResponseWriter, r *http.Request) {
 	// shift is open we still record it (shift_id NULL): the amount lands in
 	// the cash/online/bank account balance regardless of shift — it just
 	// isn't attributed to a drawer session.
-	shiftID, err := findOpenShiftID(r.Context())
+	shiftID, err := lockOpenShiftID(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return

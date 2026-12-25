@@ -526,7 +526,7 @@ func TestAddOns_UpdateLineRefoldsPrice(t *testing.T) {
 	lineID := resp.Items[0].ID
 
 	// Swap bacon for cheese.
-	callHandler(t, fx, UpdateOrderItem, http.MethodPatch, "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), http.MethodPatch, "/",
 		map[string]any{"add_ons": []map[string]any{{"modifier_id": cheese.String(), "qty": 1}}},
 		withParams(map[string]string{"id": orderID.String(), "itemId": lineID.String()})).
 		expectStatus(http.StatusNoContent)
@@ -568,7 +568,7 @@ func TestAddOns_UpdateEmptyClearsButOmittedKeeps(t *testing.T) {
 	lineID := resp.Items[0].ID
 
 	// Omitted → untouched.
-	callHandler(t, fx, UpdateOrderItem, http.MethodPatch, "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), http.MethodPatch, "/",
 		map[string]any{"qty": 2},
 		withParams(map[string]string{"id": orderID.String(), "itemId": lineID.String()})).
 		expectStatus(http.StatusNoContent)
@@ -577,7 +577,7 @@ func TestAddOns_UpdateEmptyClearsButOmittedKeeps(t *testing.T) {
 	}
 
 	// Explicit [] → cleared.
-	callHandler(t, fx, UpdateOrderItem, http.MethodPatch, "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), http.MethodPatch, "/",
 		map[string]any{"add_ons": []map[string]any{}},
 		withParams(map[string]string{"id": orderID.String(), "itemId": lineID.String()})).
 		expectStatus(http.StatusNoContent)

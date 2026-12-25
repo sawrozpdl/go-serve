@@ -221,7 +221,7 @@ func RecordPayment(hub *realtime.Hub) http.HandlerFunc {
 		// REQUIRES an open shift so takings land in a shift report; only a
 		// house-tab charge is exempt — it's a collect-later credit entry, not
 		// money crossing the counter now.
-		shiftID, err := findOpenShiftID(r.Context())
+		shiftID, err := lockOpenShiftID(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
@@ -309,10 +309,8 @@ func DeletePayment(hub *realtime.Hub) http.HandlerFunc {
 		t, _ := appctx.TenantFromContext(r.Context())
 		tx := appctx.Tx(r.Context())
 
-		var status string
-		if err := tx.QueryRow(r.Context(),
-			`SELECT status::text FROM orders WHERE id = $1`, orderID,
-		).Scan(&status); err != nil {
+		status, err := lockOrder(r.Context(), tx, orderID)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeErr(w, http.StatusNotFound, "not_found", "order not found")
 				return
@@ -331,6 +329,10 @@ func DeletePayment(hub *realtime.Hub) http.HandlerFunc {
 		// expected_cash_cents / variance_cents — a reconciliation the owner has
 		// already counted and signed off. ReclassifyPayment refuses for the same
 		// reason; so must this.
+		if err := lockShiftOf(r.Context(), tx, "payments", paymentID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		var payShiftClosed *time.Time
 		if err := tx.QueryRow(r.Context(), `
 			SELECT s.closed_at
@@ -446,6 +448,10 @@ func ReclassifyPayment(hub *realtime.Hub) http.HandlerFunc {
 		t, _ := appctx.TenantFromContext(r.Context())
 		tx := appctx.Tx(r.Context())
 
+		if err := lockShiftOf(r.Context(), tx, "payments", paymentID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		var method string
 		var amount int64
 		var shiftID *uuid.UUID
@@ -673,6 +679,15 @@ func CloseOrder(hub *realtime.Hub) http.HandlerFunc {
 				msg = formatPaisa(-q.BalanceCents) + " more than the bill has been recorded — remove or correct a payment, then close."
 			}
 			writeErr(w, http.StatusConflict, "balance_outstanding", msg)
+			return
+		}
+
+		// Voiding a dish after discounting it can leave the discount bigger than
+		// what is left to discount. The total is already 0 either way, so the bill
+		// closes; the discount is trimmed to what it actually took off, so the
+		// stored columns and the discount rows still add up.
+		if err := trimExcessDiscount(r.Context(), tx, orderID, &q); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
 

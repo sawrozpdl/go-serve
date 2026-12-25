@@ -519,9 +519,9 @@ func AddOrderItems(hub *realtime.Hub) http.HandlerFunc {
 			"order_id", orderID, "count", len(body.Items))
 		tx := appctx.Tx(r.Context())
 
-		// Order must exist and be open.
-		var status string
-		if err := tx.QueryRow(r.Context(), `SELECT status::text FROM orders WHERE id = $1`, orderID).Scan(&status); err != nil {
+		// Order must exist and be open, and stay open until this commits.
+		status, err := lockOrder(r.Context(), tx, orderID)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeErr(w, http.StatusNotFound, "not_found", "order not found")
 				return
@@ -534,7 +534,19 @@ func AddOrderItems(hub *realtime.Hub) http.HandlerFunc {
 			return
 		}
 
-		added := []OrderItem{}
+		// First pass: check and price every line. Nothing is written until all of
+		// them pass, because a 4xx still commits: refusing the third line used to
+		// leave the first two on the bill behind an error message.
+		type newLine struct {
+			id, menuItemID      uuid.UUID
+			name, notes         string
+			qty                 float64
+			modifiers           []byte
+			unitPrice, unitCost int64
+			basePrice, baseCost int64
+			addOns              []OrderItemAddOn
+		}
+		lines := make([]newLine, 0, len(body.Items))
 		for _, in := range body.Items {
 			if in.Qty <= 0 {
 				in.Qty = 1
@@ -602,19 +614,43 @@ func AddOrderItems(hub *realtime.Hub) http.HandlerFunc {
 			lineID := uuid.New()
 			if in.ID != nil && *in.ID != uuid.Nil {
 				lineID = *in.ID
+				// An id already used by a different order is a client bug or a forged
+				// replay. Refuse rather than report success.
+				var elsewhere bool
+				if err := tx.QueryRow(r.Context(),
+					`SELECT EXISTS (SELECT 1 FROM order_items WHERE id = $1 AND order_id <> $2)`, lineID, orderID,
+				).Scan(&elsewhere); err != nil {
+					writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+					return
+				}
+				if elsewhere {
+					writeErr(w, http.StatusConflict, "item_id_conflict", "item id already used by another order")
+					return
+				}
 			}
+			lines = append(lines, newLine{
+				id: lineID, menuItemID: in.MenuItemID, name: menuName, notes: in.Notes,
+				qty: in.Qty, modifiers: mod,
+				unitPrice: unitPrice, unitCost: unitCost, basePrice: basePrice, baseCost: baseCost,
+				addOns: addOns.rows,
+			})
+		}
+
+		// Second pass: write them.
+		added := make([]OrderItem, 0, len(lines))
+		for _, ln := range lines {
 			if _, err := tx.Exec(r.Context(), `
 			INSERT INTO order_items (id, tenant_id, order_id, menu_item_id, menu_item_name, qty, unit_price_cents, unit_cost_cents, base_price_cents, base_cost_cents, modifiers, notes)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT (id) DO NOTHING
-		`, lineID, t.ID, orderID, in.MenuItemID, menuName, in.Qty, unitPrice, unitCost, basePrice, baseCost, mod, in.Notes); err != nil {
+		`, ln.id, t.ID, orderID, ln.menuItemID, ln.name, ln.qty, ln.unitPrice, ln.unitCost, ln.basePrice, ln.baseCost, ln.modifiers, ln.notes); err != nil {
 				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 				return
 			}
 			// Add-on rows share the line's exactly-once discipline: on a replay the
 			// parent INSERT no-ops and these do too, so the line never accumulates
 			// duplicate add-ons.
-			if err := insertAddOns(r.Context(), tx, t.ID, lineID, addOns.rows); err != nil {
+			if err := insertAddOns(r.Context(), tx, t.ID, ln.id, ln.addOns); err != nil {
 				// A colliding row id is the client's mistake, not ours — say so
 				// as a 4xx rather than an opaque 500 (see insertAddOns).
 				var ae *addOnError
@@ -633,7 +669,7 @@ func AddOrderItems(hub *realtime.Hub) http.HandlerFunc {
 			       kitchen_status::text, sent_to_kitchen_at, ready_at, served_at,
 			       voided_at, void_reason, created_at
 			FROM order_items WHERE id = $1 AND order_id = $2
-		`, lineID, orderID).Scan(
+		`, ln.id, orderID).Scan(
 				&it.ID, &it.OrderID, &it.MenuItemID, &it.MenuItemName, &it.Qty, &it.UnitPriceCents, &it.BasePriceCents, &it.LineCents,
 				&modOut, &it.Notes, &it.KitchenStatus, &it.SentToKitchenAt, &it.ReadyAt, &it.ServedAt,
 				&it.VoidedAt, &it.VoidReason, &it.CreatedAt)
@@ -650,12 +686,12 @@ func AddOrderItems(hub *realtime.Hub) http.HandlerFunc {
 			_ = json.Unmarshal(modOut, &it.Modifiers)
 			// Read back from the table rather than echoing addOns.rows: on a replay
 			// the INSERTs no-opped, so the persisted rows are the truth.
-			persisted, err := loadAddOns(r.Context(), tx, []uuid.UUID{lineID})
+			persisted, err := loadAddOns(r.Context(), tx, []uuid.UUID{ln.id})
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 				return
 			}
-			it.AddOns = persisted[lineID]
+			it.AddOns = persisted[ln.id]
 			if it.AddOns == nil {
 				it.AddOns = []OrderItemAddOn{}
 			}
@@ -695,149 +731,179 @@ func AddOrderItems(hub *realtime.Hub) http.HandlerFunc {
 // (qty, notes, modifiers — only allowed while still 'pending')
 // =========================================================================
 
-func UpdateOrderItem(w http.ResponseWriter, r *http.Request) {
-	itemID, err := uuid.Parse(chi.URLParam(r, "itemId"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", "invalid item id")
-		return
-	}
-	var body struct {
-		Qty       *float64 `json:"qty"`
-		Notes     *string  `json:"notes"`
-		Modifiers any      `json:"modifiers"`
-		// Replaces the line's add-ons entirely when sent (whole-set PUT
-		// semantics, like the attachment endpoints). An empty array clears them.
-		AddOns []addOnChoice `json:"add_ons"`
-	}
-	// add_ons must distinguish "omitted → leave alone" from "sent as [] → clear",
-	// which a nil slice alone can't express.
-	present, err := decodeWithPresence(r, &body)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	_, addOnsSent := present["add_ons"]
-
-	log := appctx.Logger(r.Context())
-	log.DebugContext(r.Context(), "orders.update_item", "item_id", itemID)
-
-	tx := appctx.Tx(r.Context())
-
-	// Only allow edits while still pending (not yet sent to kitchen). Also pull
-	// the item's half-plate policy so a qty change respects it, and its
-	// menu_item_id so add-ons can be re-validated against the right item.
-	var ks string
-	var allowHalf bool
-	var menuItemID uuid.UUID
-	// order_id comes from the ROW, not the URL: the handler never parses :id, so
-	// taking it from here means the promotion re-sync below can't be pointed at
-	// a different order than the line it just edited.
-	var orderID uuid.UUID
-	if err := tx.QueryRow(r.Context(),
-		`SELECT oi.kitchen_status::text, mi.allow_half, oi.menu_item_id, oi.order_id
-		 FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
-		 WHERE oi.id = $1 AND oi.voided_at IS NULL`, itemID,
-	).Scan(&ks, &allowHalf, &menuItemID, &orderID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeErr(w, http.StatusNotFound, "not_found", "")
+func UpdateOrderItem(hub *realtime.Hub) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		itemID, err := uuid.Parse(chi.URLParam(r, "itemId"))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", "invalid item id")
 			return
 		}
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	if ks != "pending" {
-		writeErr(w, http.StatusConflict, "already_sent",
-			"cannot edit an item that's already with the kitchen — void it instead")
-		return
-	}
-	if body.Qty != nil && !validLineQty(*body.Qty, allowHalf) {
-		msg := "quantity must be a whole number"
-		if allowHalf {
-			msg = "quantity must be in steps of 0.5"
+		var body struct {
+			Qty       *float64 `json:"qty"`
+			Notes     *string  `json:"notes"`
+			Modifiers any      `json:"modifiers"`
+			// Replaces the line's add-ons entirely when sent (whole-set PUT
+			// semantics, like the attachment endpoints). An empty array clears them.
+			AddOns []addOnChoice `json:"add_ons"`
 		}
-		writeErr(w, http.StatusBadRequest, "invalid_qty", msg)
-		return
-	}
-
-	var modBytes []byte = nil
-	if body.Modifiers != nil {
-		if b, err := json.Marshal(body.Modifiers); err == nil {
-			modBytes = b
-		}
-	}
-
-	// Changing add-ons must re-fold the unit price, or unit_price_cents would
-	// keep the old add-ons' money and platform_accuracy_check_addons() would
-	// flag the line. Validate BEFORE the UPDATE — TxMiddleware commits on 4xx.
-	var addOns *resolvedAddOns
-	if addOnsSent {
-		res, err := resolveAddOns(r.Context(), tx, menuItemID, body.AddOns)
+		// add_ons must distinguish "omitted → leave alone" from "sent as [] → clear",
+		// which a nil slice alone can't express.
+		present, err := decodeWithPresence(r, &body)
 		if err != nil {
-			var ae *addOnError
-			if errors.As(err, &ae) {
-				writeErr(w, ae.status, ae.kind, ae.msg)
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		_, addOnsSent := present["add_ons"]
+
+		log := appctx.Logger(r.Context())
+		log.DebugContext(r.Context(), "orders.update_item", "item_id", itemID)
+
+		tx := appctx.Tx(r.Context())
+
+		// Lock the line's order first, then read the line: an edit must not land on a
+		// bill that is being settled, nor on a line that is being sent.
+		//
+		// order_id comes from the ROW, not the URL: tabs merge, and an edit queued
+		// offline against the old tab still belongs to the line it names.
+		var orderID uuid.UUID
+		if err := tx.QueryRow(r.Context(),
+			`SELECT order_id FROM order_items WHERE id = $1 AND voided_at IS NULL`, itemID,
+		).Scan(&orderID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeErr(w, http.StatusNotFound, "not_found", "")
 				return
 			}
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
-		addOns = &res
-	}
+		status, err := lockOrder(r.Context(), tx, orderID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if status != "open" {
+			writeErr(w, http.StatusConflict, "order_not_open",
+				"cannot edit a line on a "+status+" order — its totals are final")
+			return
+		}
 
-	if _, err := tx.Exec(r.Context(), `
+		// Only allow edits while still pending (not yet sent to kitchen). Also pull
+		// the item's half-plate policy so a qty change respects it, and its
+		// menu_item_id so add-ons can be re-validated against the right item.
+		var ks string
+		var allowHalf bool
+		var menuItemID uuid.UUID
+		if err := tx.QueryRow(r.Context(),
+			`SELECT oi.kitchen_status::text, mi.allow_half, oi.menu_item_id
+		 FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
+		 WHERE oi.id = $1 AND oi.order_id = $2 AND oi.voided_at IS NULL`, itemID, orderID,
+		).Scan(&ks, &allowHalf, &menuItemID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeErr(w, http.StatusNotFound, "not_found", "")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if ks != "pending" {
+			writeErr(w, http.StatusConflict, "already_sent",
+				"cannot edit an item that's already with the kitchen — void it instead")
+			return
+		}
+		if body.Qty != nil && !validLineQty(*body.Qty, allowHalf) {
+			msg := "quantity must be a whole number"
+			if allowHalf {
+				msg = "quantity must be in steps of 0.5"
+			}
+			writeErr(w, http.StatusBadRequest, "invalid_qty", msg)
+			return
+		}
+
+		var modBytes []byte = nil
+		if body.Modifiers != nil {
+			if b, err := json.Marshal(body.Modifiers); err == nil {
+				modBytes = b
+			}
+		}
+
+		// Changing add-ons must re-fold the unit price, or unit_price_cents would
+		// keep the old add-ons' money and platform_accuracy_check_addons() would
+		// flag the line. Validate BEFORE the UPDATE — TxMiddleware commits on 4xx.
+		var addOns *resolvedAddOns
+		if addOnsSent {
+			res, err := resolveAddOns(r.Context(), tx, menuItemID, body.AddOns)
+			if err != nil {
+				var ae *addOnError
+				if errors.As(err, &ae) {
+					writeErr(w, ae.status, ae.kind, ae.msg)
+					return
+				}
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+			addOns = &res
+		}
+
+		if _, err := tx.Exec(r.Context(), `
 		UPDATE order_items
 		SET qty       = COALESCE($2, qty),
 		    notes     = COALESCE($3, notes),
 		    modifiers = COALESCE($4::jsonb, modifiers)
 		WHERE id = $1 AND voided_at IS NULL
 	`, itemID, body.Qty, body.Notes, modBytes); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-
-	if addOns != nil {
-		t, _ := appctx.TenantFromContext(r.Context())
-		if _, err := tx.Exec(r.Context(),
-			`DELETE FROM order_item_modifiers WHERE order_item_id = $1`, itemID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
-		if err := insertAddOns(r.Context(), tx, t.ID, itemID, addOns.rows); err != nil {
-			var ae *addOnError
-			if errors.As(err, &ae) {
-				writeErr(w, ae.status, ae.kind, ae.msg)
+
+		t, _ := appctx.TenantFromContext(r.Context())
+		if addOns != nil {
+			if _, err := tx.Exec(r.Context(),
+				`DELETE FROM order_item_modifiers WHERE order_item_id = $1`, itemID); err != nil {
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 				return
 			}
-			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-			return
-		}
-		// Re-fold onto the line's OWN base, which never changes here — the base
-		// is what was captured from the menu when the line was created, so a
-		// later menu reprice still doesn't rewrite this line.
-		if _, err := tx.Exec(r.Context(), `
+			if err := insertAddOns(r.Context(), tx, t.ID, itemID, addOns.rows); err != nil {
+				var ae *addOnError
+				if errors.As(err, &ae) {
+					writeErr(w, ae.status, ae.kind, ae.msg)
+					return
+				}
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+			// Re-fold onto the line's OWN base, which never changes here — the base
+			// is what was captured from the menu when the line was created, so a
+			// later menu reprice still doesn't rewrite this line.
+			if _, err := tx.Exec(r.Context(), `
 			UPDATE order_items
 			SET unit_price_cents = base_price_cents + $2,
 			    unit_cost_cents  = base_cost_cents + $3
 			WHERE id = $1 AND voided_at IS NULL
 		`, itemID, addOns.AddPriceCents, addOns.AddCostCents); err != nil {
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
+		}
+		// A qty or add-on edit moves the subtotal, so the promotion has to move too.
+		promoUser, _ := appctx.UserFromContext(r.Context())
+		if err := syncCategoryPromotions(r.Context(), tx, orderID, promoUser.ID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
 		}
+		if err := audit.Log(r.Context(), tx, audit.Entry{
+			Action: "update", Entity: "order_item", EntityID: &itemID,
+			Summary: "updated order item",
+		}); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
+			Topic:  realtime.TopicOrders,
+			Action: "order.item.updated",
+			Ref:    map[string]any{"order_id": orderID.String(), "item_id": itemID.String()},
+		})
+		w.WriteHeader(http.StatusNoContent)
 	}
-	// A qty or add-on edit moves the subtotal, so the promotion has to move too.
-	promoUser, _ := appctx.UserFromContext(r.Context())
-	if err := syncCategoryPromotions(r.Context(), tx, orderID, promoUser.ID); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	if err := audit.Log(r.Context(), tx, audit.Entry{
-		Action: "update", Entity: "order_item", EntityID: &itemID,
-		Summary: "updated order item",
-	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // =========================================================================
@@ -856,6 +922,16 @@ func SendOrderToKitchen(hub *realtime.Hub) http.HandlerFunc {
 		log.DebugContext(r.Context(), "orders.send_to_kitchen", "order_id", orderID)
 		tx := appctx.Tx(r.Context())
 		t, _ := appctx.TenantFromContext(r.Context())
+
+		// A tab cancelled on another device has nothing left to cook. Unknown ids
+		// and settled tabs keep answering "0 sent", which an offline replay relies on.
+		if status, err := lockOrder(r.Context(), tx, orderID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		} else if status == "cancelled" {
+			writeErr(w, http.StatusConflict, "order_not_open", "this tab was cancelled — nothing was sent")
+			return
+		}
 
 		// Each item's effective kitchen routing resolves item → category →
 		// tenant default. The tenant default is derived from the two preference
@@ -990,6 +1066,10 @@ func VoidOrderItem(hub *realtime.Hub) http.HandlerFunc {
 		// ticket has gone to the kitchen we treat it as a financial event:
 		// reason becomes mandatory and an approver is required.
 		tx := appctx.Tx(r.Context())
+		if _, err := lockOrder(r.Context(), tx, orderID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		var kitchenStatus, orderStatus string
 		var voidedAt *time.Time
 		// Joined to orders and scoped to the {id} in the path: a line may only be
@@ -1077,12 +1157,12 @@ func VoidOrderItem(hub *realtime.Hub) http.HandlerFunc {
 		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
 			Topic:  realtime.TopicKitchen,
 			Action: "ticket.voided",
-			Ref:    map[string]any{"item_id": itemID.String()},
+			Ref:    map[string]any{"order_id": orderID.String(), "item_id": itemID.String()},
 		})
 		hub.BroadcastAfterCommit(r.Context(), t.ID, realtime.Event{
 			Topic:  realtime.TopicOrders,
 			Action: "order.item.voided",
-			Ref:    map[string]any{"item_id": itemID.String()},
+			Ref:    map[string]any{"order_id": orderID.String(), "item_id": itemID.String()},
 		})
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -1103,6 +1183,13 @@ func CancelOrder(hub *realtime.Hub) http.HandlerFunc {
 		log := appctx.Logger(r.Context())
 		log.DebugContext(r.Context(), "orders.cancel", "order_id", orderID)
 		tx := appctx.Tx(r.Context())
+
+		// Held from here so neither a payment nor a send can slip in between the
+		// checks below and the cancel.
+		if _, err := lockOrder(r.Context(), tx, orderID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 
 		var sentCount int
 		if err := tx.QueryRow(r.Context(), `

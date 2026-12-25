@@ -233,7 +233,7 @@ func CreateTransfer(w http.ResponseWriter, r *http.Request) {
 	var shiftPtr *uuid.UUID
 	cashSide := body.FromMethod == "cash" || body.ToMethod == "cash"
 	if cashSide {
-		shiftID, err := findOpenShiftID(r.Context())
+		shiftID, err := lockOpenShiftID(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
@@ -336,6 +336,10 @@ func DeleteTransfer(w http.ResponseWriter, r *http.Request) {
 	log.DebugContext(r.Context(), "accounts.delete_transfer", "id", id)
 	tx := appctx.Tx(r.Context())
 
+	if err := lockShiftOf(r.Context(), tx, "account_transfers", id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
 	var cashDropID *uuid.UUID
 	var shiftClosed *time.Time
 	var fromMethod, toMethod string

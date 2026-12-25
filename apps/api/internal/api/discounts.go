@@ -138,6 +138,49 @@ func remainingDiscountHeadroomTx(ctx context.Context, tx pgx.Tx, orderID uuid.UU
 	return headroom, err
 }
 
+// trimExcessDiscount shrinks an order's discount rows until they no longer
+// exceed what there was to discount, and brings the quote's figure into line.
+// Newest first: the discount that tipped it over is the one that gives way. A
+// no-op for every ordinary bill. The caller holds the order lock.
+func trimExcessDiscount(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, q *CloseQuote) error {
+	excess := q.DiscountCents - (q.SubtotalCents + q.ServiceChargeCents)
+	if excess <= 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id, amount_cents FROM order_adjustments
+		WHERE order_id = $1 AND type = 'discount'
+		ORDER BY created_at DESC, id
+	`, orderID)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		ID     uuid.UUID
+		Amount int64
+	}
+	discounts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return err
+	}
+	left := excess
+	for _, d := range discounts {
+		cut := min(left, d.Amount)
+		if cut <= 0 {
+			continue
+		}
+		// Kept at 0 rather than deleted: the row says who gave the discount and
+		// why, and a redeemed guest reward points at it.
+		if _, err := tx.Exec(ctx,
+			`UPDATE order_adjustments SET amount_cents = amount_cents - $2 WHERE id = $1`, d.ID, cut); err != nil {
+			return err
+		}
+		left -= cut
+	}
+	q.DiscountCents -= excess
+	return nil
+}
+
 // =========================================================================
 // CREATE a discount (or service charge override) on an open order
 // =========================================================================
@@ -183,10 +226,8 @@ func ApplyOrderAdjustment(hub *realtime.Hub) http.HandlerFunc {
 
 		// Order must be open.
 		tx := appctx.Tx(r.Context())
-		var status string
-		if err := tx.QueryRow(r.Context(),
-			`SELECT status::text FROM orders WHERE id = $1`, orderID,
-		).Scan(&status); err != nil {
+		status, err := lockOrder(r.Context(), tx, orderID)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeErr(w, http.StatusNotFound, "not_found", "")
 				return
@@ -284,10 +325,12 @@ func RemoveOrderAdjustment(hub *realtime.Hub) http.HandlerFunc {
 
 		// Permission gate is mounted on the route (adjustment:delete).
 		tx := appctx.Tx(r.Context())
-		var status string
-		if err := tx.QueryRow(r.Context(),
-			`SELECT status::text FROM orders WHERE id = $1`, orderID,
-		).Scan(&status); err != nil {
+		status, err := lockOrder(r.Context(), tx, orderID)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+				return
+			}
 			writeErr(w, http.StatusNotFound, "not_found", "")
 			return
 		}

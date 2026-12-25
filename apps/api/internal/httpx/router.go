@@ -451,7 +451,7 @@ func NewRouter(cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, hub *
 				// delivery). Same permission as move and rename — all three
 				// reshape an open tab without touching money.
 				r.With(auth.Require("order:create")).Post("/{id}/type", api.SetOrderType(hub))
-				r.With(auth.Require("order:update_item")).Patch("/{id}/items/{itemId}", api.UpdateOrderItem)
+				r.With(auth.Require("order:update_item")).Patch("/{id}/items/{itemId}", api.UpdateOrderItem(hub))
 				r.With(auth.Require("order:void_item")).Post("/{id}/items/{itemId}/void", api.VoidOrderItem(hub))
 				r.With(auth.Require("order:send_kitchen")).Post("/{id}/send-to-kitchen", api.SendOrderToKitchen(hub))
 				r.With(auth.Require("order:cancel")).Post("/{id}/cancel", api.CancelOrder(hub))

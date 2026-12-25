@@ -130,7 +130,8 @@ type ShiftPayment struct {
 // =========================================================================
 
 // findOpenShiftID returns the id of the currently-open shift for the
-// active tenant, or uuid.Nil if none. Used by RecordPayment to gate cash.
+// active tenant, or uuid.Nil if none. Read-only: a handler about to write to
+// the drawer uses lockOpenShiftID.
 func findOpenShiftID(ctx context.Context) (uuid.UUID, error) {
 	tx := appctx.Tx(ctx)
 	var id uuid.UUID
@@ -288,12 +289,14 @@ func CloseShift(mailer *mail.Mailer) http.HandlerFunc {
 			"id", id, "closing_count_cents", body.ClosingCountCents)
 		tx := appctx.Tx(r.Context())
 
-		// Compute expected cash from the ledger.
+		// Compute expected cash from the ledger. FOR UPDATE waits for any payment
+		// still being written to this shift, and holds back new ones, so the
+		// expected figure stamped below is the final one.
 		var openingFloat int64
 		var alreadyClosed *time.Time
 		var openedAt time.Time
 		if err := tx.QueryRow(r.Context(),
-			`SELECT opening_float_cents, closed_at, opened_at FROM shifts WHERE id = $1`, id,
+			`SELECT opening_float_cents, closed_at, opened_at FROM shifts WHERE id = $1 FOR UPDATE`, id,
 		).Scan(&openingFloat, &alreadyClosed, &openedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeErr(w, http.StatusNotFound, "not_found", "")
@@ -327,7 +330,7 @@ func CloseShift(mailer *mail.Mailer) http.HandlerFunc {
 			    notes = CASE WHEN $6 = '' THEN notes ELSE
 			      CASE WHEN notes = '' THEN $6 ELSE notes || E'\n' || $6 END
 			    END
-			WHERE id = $1
+			WHERE id = $1 AND closed_at IS NULL
 		`, id, user.ID, body.ClosingCountCents, expected, variance, body.Notes, closedAt); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return

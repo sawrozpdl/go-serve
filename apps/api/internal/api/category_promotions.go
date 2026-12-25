@@ -261,6 +261,7 @@ func syncPromotionsForCategory(ctx context.Context, tx pgx.Tx, categoryID uuid.U
 		JOIN order_items oi ON oi.order_id = o.id AND oi.voided_at IS NULL
 		JOIN menu_items mi  ON mi.id = oi.menu_item_id
 		WHERE o.status = 'open' AND mi.category_id = $1
+		ORDER BY o.id -- each is locked below, in the same order a merge locks
 	`, categoryID)
 	if err != nil {
 		return err

@@ -24,9 +24,9 @@ type KitchenTicket struct {
 	// OrderType tells the cook whether this is going in a box. A takeaway
 	// plated, or a dine-in boxed, is a remake either way — so it rides on the
 	// ticket rather than being inferred from a missing table name.
-	OrderType string `json:"order_type"`
-	MenuItemName     string    `json:"menu_item_name"`
-	Qty              float64   `json:"qty"`
+	OrderType    string  `json:"order_type"`
+	MenuItemName string  `json:"menu_item_name"`
+	Qty          float64 `json:"qty"`
 	// AddOns are the chosen add-ons on this line, rendered indented under the
 	// item name. They are NOT separate tickets: an add-on belongs to the dish the
 	// cook is making, and giving it its own card is what made "Add-on cheese"

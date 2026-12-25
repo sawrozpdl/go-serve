@@ -784,7 +784,7 @@ func TestAddOrderItems_DefaultKitchenStatusPending(t *testing.T) {
 
 func TestUpdateOrderItem_BadItemID(t *testing.T) {
 	fx := newTenant(t)
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"qty": 2},
 		withParam("itemId", "not-uuid")).
 		expectErr(400, "bad_request")
@@ -796,14 +796,14 @@ func TestUpdateOrderItem_BadJSON(t *testing.T) {
 	menuItem := ordSeedActiveItem(fx, "Hot Choc", 400)
 	item := fx.seedOrderItem(order, menuItem, 1, 400)
 
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/", "{bad",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/", "{bad",
 		withParam("itemId", item.String())).
 		expectErr(400, "bad_request")
 }
 
 func TestUpdateOrderItem_NotFound(t *testing.T) {
 	fx := newTenant(t)
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"qty": 2},
 		withParam("itemId", uuid.NewString())).
 		expectErr(404, "not_found")
@@ -816,7 +816,7 @@ func TestUpdateOrderItem_VoidedItem_NotFound(t *testing.T) {
 	item := fx.seedOrderItem(order, menuItem, 1, 500)
 	ordVoidItem(fx, item)
 
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"qty": 3},
 		withParam("itemId", item.String())).
 		expectErr(404, "not_found")
@@ -829,7 +829,7 @@ func TestUpdateOrderItem_AlreadySent_Conflict(t *testing.T) {
 	item := fx.seedOrderItem(order, menuItem, 1, 2000)
 	ordSeedKitchenStatus(fx, item, "in_progress")
 
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"qty": 2},
 		withParam("itemId", item.String())).
 		expectErr(409, "already_sent")
@@ -841,7 +841,7 @@ func TestUpdateOrderItem_QtyChange(t *testing.T) {
 	menuItem := ordSeedActiveItem(fx, "Fries", 200)
 	item := fx.seedOrderItem(order, menuItem, 1, 200)
 
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"qty": 5},
 		withParam("itemId", item.String())).
 		expectStatus(204)
@@ -857,7 +857,7 @@ func TestUpdateOrderItem_NotesChange(t *testing.T) {
 	menuItem := ordSeedActiveItem(fx, "Sandwich", 600)
 	item := fx.seedOrderItem(order, menuItem, 1, 600)
 
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"notes": "no mayo"},
 		withParam("itemId", item.String())).
 		expectStatus(204)
@@ -875,7 +875,7 @@ func TestUpdateOrderItem_PatchPreservesUnsetFields(t *testing.T) {
 	fx.adminExec(`UPDATE order_items SET notes = 'original note' WHERE id = $1`, item)
 
 	// Only send qty — notes must be preserved.
-	callHandler(t, fx, UpdateOrderItem, "PATCH", "/",
+	callHandler(t, fx, UpdateOrderItem(testHub()), "PATCH", "/",
 		map[string]any{"qty": 4},
 		withParam("itemId", item.String())).
 		expectStatus(204)

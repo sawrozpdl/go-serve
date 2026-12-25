@@ -949,7 +949,7 @@ func CreateOwnerCashWithdrawal(hub *realtime.Hub) http.HandlerFunc {
 			return
 		}
 
-		shiftID, err := findOpenShiftID(r.Context())
+		shiftID, err := lockOpenShiftID(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
@@ -1042,7 +1042,7 @@ func CreateOwnerCashReturn(hub *realtime.Hub) http.HandlerFunc {
 			return
 		}
 
-		shiftID, err := findOpenShiftID(r.Context())
+		shiftID, err := lockOpenShiftID(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return
@@ -1180,6 +1180,10 @@ func DeleteOwnerCashEntry(hub *realtime.Hub) http.HandlerFunc {
 		}
 		tx := appctx.Tx(r.Context())
 
+		if err := lockShiftOf(r.Context(), tx, "owner_cash_entries", id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
 		var kind string
 		var cashDropID *uuid.UUID
 		var ownerID uuid.UUID
