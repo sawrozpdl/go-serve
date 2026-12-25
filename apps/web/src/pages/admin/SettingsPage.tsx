@@ -24,6 +24,7 @@ import {
   Plus,
   Wifi,
   Gauge,
+  Bot,
 } from 'lucide-react';
 
 import { MOODS, TYPOGRAPHIES, type MoodKey, type TypographyKey } from '@cafe-mgmt/design-tokens';
@@ -35,6 +36,7 @@ import { Tabs, type TabItem } from '@/components/Tabs';
 import { SaveBar } from '@/components/SaveBar';
 import { SearchSelect, type SearchSelectOption } from '@/components/SearchSelect';
 import { WeeklyHoursGrid } from '@/components/WeeklyHoursGrid';
+import { McpConnectionsPanel } from '@/components/McpConnectionsPanel';
 import { PlanPanel } from '@/pages/admin/PlanPage';
 import {
   can,
@@ -142,6 +144,7 @@ type TabKey =
   | 'printing'
   | 'locale'
   | 'privacy'
+  | 'assistant'
   | 'plan';
 
 const TAB_ITEMS: TabItem<TabKey>[] = [
@@ -153,10 +156,25 @@ const TAB_ITEMS: TabItem<TabKey>[] = [
   { key: 'printing', label: 'Printing', icon: <Printer size={12} strokeWidth={1.6} /> },
   { key: 'locale', label: 'Locale & Tax', icon: <Globe size={12} strokeWidth={1.6} /> },
   { key: 'privacy', label: 'Privacy & Data', icon: <Shield size={12} strokeWidth={1.6} /> },
+  { key: 'assistant', label: 'AI assistant', icon: <Bot size={12} strokeWidth={1.6} /> },
   { key: 'plan', label: 'Plan & usage', icon: <Gauge size={12} strokeWidth={1.6} /> },
 ];
 
+/** The permission check sits in its own component: returning early from the page
+ *  itself skipped its hooks, so a member without access who reloaded here got a
+ *  crash screen instead of being sent back. */
 export function SettingsPage() {
+  const me = useMe();
+  if (me.data && !can(me.data, 'tenant:update')) {
+    return <Navigate to="/admin" replace />;
+  }
+  return <SettingsScreen />;
+}
+
+// Tabs with nothing on them to save.
+const READ_ONLY_TABS: TabKey[] = ['plan', 'assistant'];
+
+function SettingsScreen() {
   const me = useMe();
   const nav = useNavigate();
   const tenant = useTenantSettings();
@@ -167,14 +185,8 @@ export function SettingsPage() {
   const uploadReceiptImage = useUploadReceiptImage();
   const receiptImgRef = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState<string | null>(null);
-  // Printer-setup wizard: which guide to show. Declared here, above the
-  // permission early-return below, so it stays out of that conditional and
-  // hook order is stable.
+  // Printer-setup wizard: which guide to show.
   const [setupPlatform, setSetupPlatform] = useState<'pc' | 'android'>(() => detectSetupPlatform());
-
-  if (me.data && !can(me.data, 'tenant:update')) {
-    return <Navigate to="/admin" replace />;
-  }
 
   const [name, setName] = useState('');
   const [tz, setTz] = useState('');
@@ -185,16 +197,21 @@ export function SettingsPage() {
   const [brand, setBrand] = useState<TenantBranding>({});
   const [prefs, setPrefs] = useState<TenantPreferences>({});
   const [tab, setTab] = useState<TabKey>('identity');
-  // Printing is a gated feature. Drop its tab when the plan lacks it, and fall
-  // back off it if it was the active tab (e.g. after a downgrade).
+  // Printing and the AI assistant are gated features. Drop a tab when the plan
+  // lacks it, and fall back off it if it was active (e.g. after a downgrade).
   const printingEnabled = hasFeature(me.data, 'thermal_printing');
+  const assistantEnabled = hasFeature(me.data, 'mcp_connect') && can(me.data, 'mcp:read');
   const visibleTabs = useMemo(
-    () => TAB_ITEMS.filter((t) => t.key !== 'printing' || printingEnabled),
-    [printingEnabled],
+    () =>
+      TAB_ITEMS.filter(
+        (t) =>
+          (t.key !== 'printing' || printingEnabled) && (t.key !== 'assistant' || assistantEnabled),
+      ),
+    [printingEnabled, assistantEnabled],
   );
   useEffect(() => {
-    if (tab === 'printing' && !printingEnabled) setTab('identity');
-  }, [tab, printingEnabled]);
+    if (!visibleTabs.some((t) => t.key === tab)) setTab('identity');
+  }, [tab, visibleTabs]);
   // Per-device auto-print role lives in localStorage, not the tenant record —
   // it's "what does THIS tablet print", which differs station to station.
   // Saved immediately on toggle (no SaveBar involvement).
@@ -344,8 +361,8 @@ export function SettingsPage() {
       title="Settings"
       tabs={<Tabs items={visibleTabs} active={tab} onChange={setTab} ariaLabel="Settings sections" />}
       footer={
-        // The Plan tab is read-only (no editable form), so it hides the save bar.
-        tab === 'plan' ? undefined : (
+        // Tabs with no editable form hide the save bar.
+        READ_ONLY_TABS.includes(tab) ? undefined : (
           <SaveBar
             dirty={dirty}
             submitButton={
@@ -372,8 +389,14 @@ export function SettingsPage() {
         </section>
       )}
 
-      {tab !== 'plan' && tenant.isPending && <LoadingState />}
-      {tab !== 'plan' && tenant.isError && !tenant.data && <ErrorState onRetry={() => tenant.refetch()} />}
+      {tab === 'assistant' && (
+        <section className="tab-body" role="tabpanel">
+          <McpConnectionsPanel />
+        </section>
+      )}
+
+      {!READ_ONLY_TABS.includes(tab) && tenant.isPending && <LoadingState />}
+      {!READ_ONLY_TABS.includes(tab) && tenant.isError && !tenant.data && <ErrorState onRetry={() => tenant.refetch()} />}
 
       {tenant.data && (
         <form id="settings-form" onSubmit={onSubmit}>

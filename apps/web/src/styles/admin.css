@@ -16460,3 +16460,25 @@ a.overview-tile__label:hover { color: var(--amber-fg); }
   font-size: 12px;
   color: var(--ink-300, var(--ink-400));
 }
+
+/* AI assistant connections (Settings) */
+.mcp-list { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 10px; }
+.mcp-empty { color: var(--ink-400); font-size: 13px; }
+.mcp-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px; background: var(--ink-900); border: 1px solid var(--ink-800); border-radius: 10px;
+}
+.mcp-row__main { display: grid; gap: 3px; min-width: 0; flex: 1 1 240px; overflow-wrap: anywhere; }
+.mcp-row__main strong { color: var(--ink-50); font-size: 14px; font-weight: 500; }
+.mcp-row__main span { color: var(--ink-400); font-size: 12px; }
+.mcp-scopes { border: 0; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; }
+.mcp-scopes legend { margin-bottom: 8px; padding: 0; }
+/* Doubled class: beats the uppercase field-label rule every modal label gets. */
+.mcp-scopes .mcp-scope.mcp-scope {
+  display: flex; align-items: flex-start; gap: 10px; margin: 0;
+  font-family: inherit; font-size: 14px; line-height: 1.4; letter-spacing: 0; text-transform: none; color: var(--ink-100);
+}
+.mcp-scopes .mcp-scope input { flex: none; width: auto; margin: 3px 0 0; }
+.mcp-scopes .mcp-scope span { min-width: 0; font: inherit; letter-spacing: 0; text-transform: none; }
+.mcp-scopes .mcp-scope small { display: block; color: var(--ink-400); font-size: 12px; }
+.mcp-steps { margin: 16px 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; color: var(--ink-100); }
