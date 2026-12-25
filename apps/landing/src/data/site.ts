@@ -53,7 +53,7 @@ export const FOOTER_NAV: { title: string; links: NavLink[] }[] = [
     links: [
       { label: 'Features', href: '/features' },
       { label: 'Pricing', href: '/pricing' },
-      { label: 'Live demo', href: '/#playground' },
+      { label: 'Live demo', href: '/#demo' },
       { label: 'Hardware & payments', href: '/hardware' },
     ],
   },

@@ -28,6 +28,7 @@
     "@cafe-mgmt/api-types": "workspace:*",
     "@cafe-mgmt/design-tokens": "workspace:*",
     "@cafe-mgmt/menu-import": "workspace:*",
+    "@cafe-mgmt/money": "workspace:*",
     "@cafe-mgmt/rbac": "workspace:*",
     "@cafe-mgmt/receipt-format": "workspace:*",
     "@cafe-mgmt/validation": "workspace:*",

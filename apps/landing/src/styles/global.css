@@ -300,8 +300,8 @@ a {
   transform: translateY(-5px);
 }
 
-/* Kitchen ticket card — shared between the KDS mockup and the PosDemo
- * island so the feature tour and the playground feel continuous. */
+/* Kitchen ticket card — shared between the KDS mockup and the live
+ * demo so the two look like one kitchen. */
 .ticket {
   position: relative;
   background: var(--surface-card-elevated);

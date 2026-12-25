@@ -25,7 +25,7 @@ export const FAQS: Faq[] = [
   },
   {
     q: 'Does it work when the internet drops?',
-    a: 'Yes. GoServe is offline-first: the floor, menu, and open tabs stay usable, new orders queue on the device, and everything syncs the moment the connection returns. Built for real cafe wifi and load-shedding.',
+    a: 'Yes, for the part that can’t wait. You can keep adding to open tabs and sending to the kitchen; it is saved on the device and goes through once when the connection returns. Opening a new tab and taking payment need a connection.',
   },
   {
     q: 'How much does it cost?',
@@ -41,7 +41,7 @@ export const FAQS: Faq[] = [
   },
   {
     q: 'Is my data mine? Can I export it?',
-    a: 'It’s yours. You can export your data at any time, and we never sell it or lock it away. Your cafe’s numbers belong to your cafe.',
+    a: 'It’s yours, and we never sell it. If you want to leave, ask us and we hand over your cafe’s records: menu, orders, payments and customers.',
   },
   {
     q: 'Do you help me get set up?',
@@ -52,7 +52,11 @@ export const FAQS: Faq[] = [
     a: 'Yes, on the Enterprise plan — multiple prep stations and outlets with their own kitchen displays and printers, managed from one account. Talk to us and we’ll tailor it to your group.',
   },
   {
+    q: 'We have a few rooms upstairs. Can it handle those?',
+    a: 'Yes. Stays records your rooms and guests, sends food to a room, adds the nights and takes one bill at checkout. It is made for small lodges with a restaurant: there is no booking calendar or link to booking sites, and you still register foreign guests in FNMIS yourself. Ask us to switch it on.',
+  },
+  {
     q: 'Is it only for cafes in Nepal?',
-    a: 'It’s built Nepal-first, but currency, tax rates, and payment methods are configurable — so it works for cafes and small restaurants anywhere.',
+    a: 'It’s built for Nepal: prices in rupees, 13% VAT, eSewa and Khalti. You can change the tax and service rates, but not the currency.',
   },
 ];

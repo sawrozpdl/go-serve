@@ -22,7 +22,7 @@ const byAction: Record<NonNullable<Props['action']>, string> = {
   trial: SIGNUP_URL,
   login: LOGIN_URL,
   contact: withBase('/contact'),
-  demo: withBase('/#playground'),
+  demo: withBase('/#demo'),
 };
 
 const resolved = href ?? (to ? withBase(to) : byAction[action]);

@@ -5,9 +5,8 @@
  * we did not build a chatbot, because the owner already has one open. What they
  * lack is a way to point it at their cafe.
  *
- * The transcript is a real exchange against the anchor cafe's data — the
- * unallocated-spend finding is the same sentence the detector produces and the
- * same one in the morning brief above.
+ * A sample exchange about the made-up cafe: same finding, same sentence as the
+ * morning brief above.
  */
 import SectionShell from '../SectionShell.astro';
 import MockFrame from '../mockups/MockFrame.astro';
@@ -22,24 +21,24 @@ import MockFrame from '../mockups/MockFrame.astro';
 >
   <div class="cn-grid">
     <MockFrame
-      label="ChatGPT — Sahan Cafe"
-      ariaLabel="A conversation with an AI assistant connected to the cafe, answering a question about untagged spending"
+      label="ChatGPT · Himal Beans"
+      ariaLabel="A conversation with an AI assistant connected to the cafe, answering a question about margins"
     >
       <div class="cn-chat">
         <p class="cn-you">How are my margins looking this month?</p>
         <div class="cn-them">
           <p>
-            Your category margins currently read between <span class="num">63%</span> and
-            <span class="num">75%</span> — but I'd treat those as optimistic. GoServe reports your
-            books as <span class="num">63%</span> complete, and the reason is this:
+            They read well, but I'd treat them as optimistic. GoServe says your books are 85%
+            complete, and the reason is this:
           </p>
           <p class="cn-quote">
-            “None of the last 30 days' Rs 91,570.00 of spending is attributed to a part of the menu,
-            so profit by category counts ingredient cost only and reads high for every category.”
+            “About Rs 38,400.00 of the last 30 days' sales came from items with no cost recorded (15%
+            of revenue). Those items report as pure profit, so your margin is currently reported
+            higher than it really is.”
           </p>
           <p>
-            Until that spending is tagged, every category is being credited with profit it hasn't
-            earned. Want me to mark that as something you'll deal with this week?
+            It's two items: Cheese Fried Rice and Mocha. Add what they cost you and the margin will be
+            real. Want me to mark that as something you'll deal with this week?
           </p>
         </div>
       </div>

@@ -1,0 +1,175 @@
+---
+import SectionShell from '../SectionShell.astro';
+
+/* Three numbers an owner already knows, and the one they usually don't.
+ * Rendered with its answer, so it reads properly before (or without) script. */
+const START = { sales: 256000, food: 38, fixed: 118000 };
+---
+
+<SectionShell
+  id="keep"
+  eyebrow="Your margin"
+  heading="Out of every Rs 100, how much stays?"
+  accent="how much stays?"
+  lede="Move these to something like your cafe. Then see what a small rise in ingredient prices does to you."
+>
+  <form class="keep" data-keep>
+    <div class="keep-in">
+      <label>
+        <span>Sales in a month</span>
+        <output data-out="sales"></output>
+        <input type="range" name="sales" min="50000" max="1500000" step="1000" value={START.sales} />
+      </label>
+      <label>
+        <span>Ingredients, out of every Rs 100 sold</span>
+        <output data-out="food"></output>
+        <input type="range" name="food" min="15" max="70" step="1" value={START.food} />
+      </label>
+      <label>
+        <span>Rent, pay and everything else</span>
+        <output data-out="fixed"></output>
+        <input type="range" name="fixed" min="10000" max="900000" step="1000" value={START.fixed} />
+      </label>
+    </div>
+    <div class="keep-out" aria-live="polite">
+      <div class="keep-bar" aria-hidden="true">
+        <i data-bar="food"></i><i data-bar="fixed"></i><i data-bar="kept"></i>
+      </div>
+      <ul class="keep-key" aria-hidden="true"><li>Ingredients</li><li>Rent and pay</li><li>Yours</li></ul>
+      <p class="keep-big"><span data-out="kept"></span></p>
+      <p data-out="per"></p>
+      <p class="keep-what" data-out="rise"></p>
+    </div>
+  </form>
+</SectionShell>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('[data-keep]');
+  if (form) {
+    const rs = (n: number) => `${n < 0 ? '−' : ''}Rs ${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
+    const put = (k: string, v: string) => (form.querySelector(`[data-out="${k}"]`)!.textContent = v);
+    const val = (k: string) => Number((form.elements.namedItem(k) as HTMLInputElement).value);
+    const draw = () => {
+      const [sales, food, fixed] = [val('sales'), val('food'), val('fixed')];
+      const ingredients = (sales * food) / 100;
+      const kept = sales - ingredients - fixed;
+      const rise = ingredients * 0.05;
+      put('sales', rs(sales));
+      put('food', rs(food));
+      put('fixed', rs(fixed));
+      put('kept', kept >= 0 ? `You keep ${rs(kept)}` : `You are short ${rs(-kept)}`);
+      put(
+        'per',
+        kept >= 0
+          ? `That is ${rs((kept / sales) * 100)} of every Rs 100.`
+          : 'Selling more only helps if each sale leaves enough behind.',
+      );
+      put(
+        'rise',
+        kept > 0
+          ? `If ingredients go up 5% and your prices don’t, ${rs(rise)} of that goes: ${Math.min(100, Math.round((rise / kept) * 100))}% of what you keep.`
+          : `If ingredients go up 5% and your prices don’t, you lose another ${rs(rise)} a month.`,
+      );
+      const total = Math.max(sales, ingredients + fixed);
+      const bar = (k: string, v: number) =>
+        (form.querySelector<HTMLElement>(`[data-bar="${k}"]`)!.style.flexGrow = String(Math.max(0, v) / total));
+      bar('food', ingredients);
+      bar('fixed', fixed);
+      bar('kept', kept);
+    };
+    form.addEventListener('input', draw);
+    form.addEventListener('submit', (e) => e.preventDefault());
+    draw();
+  }
+</script>
+
+<style>
+  .keep {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: clamp(28px, 5vw, 72px);
+    align-items: center;
+  }
+  .keep-in {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+  label {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 16px;
+    color: var(--ink-100);
+  }
+  output {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    color: var(--ink-50);
+  }
+  input {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    accent-color: var(--amber-500);
+    cursor: pointer;
+  }
+  .keep-bar {
+    display: flex;
+    gap: 3px;
+    height: 54px;
+  }
+  .keep-bar i {
+    flex: 0 1 0;
+    min-width: 0;
+    background: var(--ink-500);
+    border-radius: 4px;
+  }
+  .keep-bar i:nth-child(2) {
+    background: var(--ink-600);
+  }
+  .keep-bar i:nth-child(3) {
+    background: var(--amber-500);
+  }
+  .keep-key {
+    display: flex;
+    gap: 18px;
+    margin: 10px 0 22px;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+    color: var(--ink-300);
+  }
+  .keep-key li::before {
+    content: '';
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: var(--ink-500);
+  }
+  .keep-key li:nth-child(2)::before {
+    background: var(--ink-600);
+  }
+  .keep-key li:nth-child(3)::before {
+    background: var(--amber-500);
+  }
+  .keep-big {
+    font-family: var(--font-display);
+    font-size: var(--display-md);
+    line-height: 1.2;
+    color: var(--ink-50);
+  }
+  .keep-what {
+    margin-top: 14px;
+    color: var(--ink-200);
+    /* Room for the longest sentence, so dragging never moves the page. */
+    min-height: 5em;
+  }
+  @media (max-width: 760px) {
+    .keep {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

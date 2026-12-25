@@ -2,6 +2,7 @@
 import SectionShell from '../SectionShell.astro';
 import KitchenTicketMockup from '../mockups/KitchenTicketMockup.astro';
 import FloorMockup from '../mockups/FloorMockup.astro';
+import RoomBillMockup from '../mockups/RoomBillMockup.astro';
 import { withBase } from '../../data/site';
 
 const moneyCards = [
@@ -36,11 +37,11 @@ const moneyCards = [
         <h3>The floor, live.</h3>
         <p>
           Every table and open tab on one screen — who's seated, what they owe, which order needs attention.
-          Move parties between tables, split the moment, and settle in two taps with VAT and service charge
-          computed for you.
+          Move parties between tables and settle in two taps, with VAT and service charge worked out for
+          you.
         </p>
         <ul class="tour-list">
-          <li>Open unlimited tabs, on tables or to-go</li>
+          <li>Tabs on tables, in rooms or to go</li>
           <li>Permission-aware: waiters take orders, managers settle</li>
           <li>Works on any tablet or phone — no special hardware</li>
         </ul>
@@ -64,6 +65,22 @@ const moneyCards = [
         </ul>
       </div>
       <div class="tour-visual"><KitchenTicketMockup /></div>
+    </div>
+
+    <div class="tour-row">
+      <div class="tour-copy">
+        <h3>Rooms upstairs? One bill downstairs.</h3>
+        <p>
+          Check a guest in, send tea to room 101, add the nights, and take one payment when they leave.
+          For small lodges with a restaurant. Ask us to switch it on.
+        </p>
+        <ul class="tour-list">
+          <li>Rooms sit on the floor beside your tables</li>
+          <li>Food goes to the same kitchen screen and onto the room</li>
+          <li>Not a booking system, and it does not file FNMIS for you</li>
+        </ul>
+      </div>
+      <div class="tour-visual"><RoomBillMockup /></div>
     </div>
 
     <div class="money-cards">

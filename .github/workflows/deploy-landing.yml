@@ -17,6 +17,7 @@ on:
     paths:
       - "apps/landing/**"
       - "packages/design-tokens/**"
+      - "packages/money/**"
       - "turbo.json"
       - ".github/workflows/deploy-landing.yml"
   workflow_dispatch:

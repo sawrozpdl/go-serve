@@ -1,18 +1,23 @@
 ---
 /* Shared window chrome for product mockups — fake titlebar dots + a
  * labeled tab so each surface reads as a screen of the real app. */
-type Props = { label: string; ariaLabel: string };
-const { label, ariaLabel } = Astro.props;
+type Props = {
+  label: string;
+  ariaLabel: string;
+  /** The content can be read and used, so don't hide it behind a picture. */
+  live?: boolean;
+};
+const { label, ariaLabel, live = false } = Astro.props;
 ---
 
-<figure class="mock-frame" role="img" aria-label={ariaLabel}>
+<figure class="mock-frame" role={live ? 'group' : 'img'} aria-label={ariaLabel}>
   <div class="mock-chrome" aria-hidden="true">
     <span class="dot"></span>
     <span class="dot"></span>
     <span class="dot"></span>
     <span class="mock-label">{label}</span>
   </div>
-  <div class="mock-body" aria-hidden="true">
+  <div class="mock-body" aria-hidden={live ? undefined : 'true'}>
     <slot />
   </div>
 </figure>

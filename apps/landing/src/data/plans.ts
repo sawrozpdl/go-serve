@@ -113,8 +113,8 @@ export const PLANS: Plan[] = [
       'Audit logs',
       'Dedicated onboarding & training',
       'SLA + phone support',
-      'Custom domain & branding',
-      'API & webhooks',
+      'Custom domain & branding (on request)',
+      'API & webhooks (on request)',
     ],
   },
 ];

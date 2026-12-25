@@ -11,21 +11,36 @@ import MockFrame from './MockFrame.astro';
       <span>connected · tickets arrive instantly</span>
     </div>
     <div class="ticket t1">
-      <div class="ticket-head"><span>#142 · Table 4</span><span class="pill pill-lime">new</span></div>
+      <div class="ticket-head"><span>#142 · Table 4 · <b data-age="38">0:38</b></span><span class="pill pill-lime">new</span></div>
       <div class="ticket-line"><span>2 × Cappuccino</span></div>
       <div class="ticket-line"><span>1 × Chicken Momo</span><span>less spicy</span></div>
     </div>
     <div class="ticket t2">
-      <div class="ticket-head"><span>#141 · Patio</span><span class="pill pill-amber">firing</span></div>
+      <div class="ticket-head"><span>#141 · Patio · <b data-age="252">4:12</b></span><span class="pill pill-amber">firing</span></div>
       <div class="ticket-line"><span>1 × Veg Thukpa</span></div>
       <div class="ticket-line"><span>1 × Banana Bread</span><span>warm</span></div>
     </div>
     <div class="ticket t3">
-      <div class="ticket-head"><span>#140 · T1</span><span class="pill pill-amber">firing</span></div>
+      <div class="ticket-head"><span>#140 · T1 · <b data-age="407">6:47</b></span><span class="pill pill-amber">firing</span></div>
       <div class="ticket-line"><span>3 × Espresso</span></div>
     </div>
   </div>
 </MockFrame>
+
+<script>
+  /* The clock on each ticket runs, as it does on the real kitchen screen. */
+  const ages = [...document.querySelectorAll<HTMLElement>('[data-age]')];
+  if (ages.length) {
+    const start = Date.now();
+    setInterval(() => {
+      if (document.hidden) return;
+      for (const el of ages) {
+        const s = Number(el.dataset.age) + Math.floor((Date.now() - start) / 1000);
+        el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      }
+    }, 1000);
+  }
+</script>
 
 <style>
   .kds {
@@ -45,6 +60,10 @@ import MockFrame from './MockFrame.astro';
   .ticket-line span:last-child:not(:first-child) {
     color: var(--ink-400);
     font-style: italic;
+  }
+  b {
+    font-weight: 500;
+    color: var(--amber-fg);
   }
   .t1 {
     transform: rotate(-0.5deg);

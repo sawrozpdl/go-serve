@@ -1,48 +1,43 @@
 ---
 /* Phone-framed replica of the public QR menu page, rendered from the
- * same demo menu data the playground uses. Warm cream palette on purpose
+ * same demo menu data the live demo uses. Warm cream palette on purpose
  * — the real public menu is "printed menu" light, unlike the dark app. */
-import { DEMO_MENU, DEMO_CAFE } from '../../data/demo-menu';
+import { DEMO_MENU, DEMO_CATEGORIES, DEMO_CAFE } from '../../data/demo-menu';
 
-const bakery = DEMO_MENU.filter((i) => i.category === 'Bakery');
-const espresso = DEMO_MENU.filter((i) => i.category === 'Espresso Bar').slice(0, 3);
 ---
 
-<figure class="phone-wrap" role="img" aria-label="Mockup of a cafe's public QR menu on a phone: warm printed-menu style page with category chips and priced items, reached by scanning a QR code.">
-  <div class="phone" aria-hidden="true">
+<figure class="phone-wrap" role="group" aria-label="A sample QR menu you can scroll">
+  <div class="phone">
     <div class="notch"></div>
     <div class="screen">
       <div class="menu-hero">
-        <span class="menu-logo">☕</span>
+        <span class="menu-logo" aria-hidden="true">☕</span>
         <span class="menu-name">{DEMO_CAFE}</span>
         <span class="menu-tag">slow coffee · warm bakes</span>
       </div>
-      <div class="chips">
-        <span class="chip active">Espresso Bar</span>
-        <span class="chip">Bakery</span>
-        <span class="chip">Mains</span>
-      </div>
-      <div class="menu-list">
+      <div class="chips" data-menu-chips>
         {
-          espresso.map((i) => (
-            <div class="menu-row">
-              <span>{i.name}</span>
-              <span class="menu-leader" />
-              <span class="menu-price">{i.price}</span>
-            </div>
+          DEMO_CATEGORIES.map((c, i) => (
+            <button type="button" class="chip" aria-pressed={i === 0 ? 'true' : 'false'}>{c}</button>
           ))
         }
-        <div class="menu-sub">Bakery</div>
+      </div>
+      <div class="menu-list" data-menu-list tabindex="0" aria-label="Menu">
         {
-          bakery.slice(0, 2).map((i) => (
-            <div class="menu-row">
-              <span>
-                {i.name}
-                {i.popular && <em class="pop">★</em>}
-              </span>
-              <span class="menu-leader" />
-              <span class="menu-price">{i.price}</span>
-            </div>
+          DEMO_CATEGORIES.map((c) => (
+            <section>
+              <h4 class="menu-sub">{c}</h4>
+              {DEMO_MENU.filter((i) => i.category === c).map((i) => (
+                <div class="menu-row">
+                  <span>
+                    {i.name}
+                    {i.popular && <em class="pop">★</em>}
+                  </span>
+                  <span class="menu-leader" />
+                  <span class="menu-price">{i.price}</span>
+                </div>
+              ))}
+            </section>
           ))
         }
       </div>
@@ -59,6 +54,27 @@ const espresso = DEMO_MENU.filter((i) => i.category === 'Espresso Bar').slice(0,
   </div>
 </figure>
 
+<script>
+  const list = document.querySelector<HTMLElement>('[data-menu-list]');
+  const chips = [...document.querySelectorAll<HTMLElement>('[data-menu-chips] button')];
+  if (list) {
+    const parts = [...list.querySelectorAll('section')];
+    const mark = (n: number) => chips.forEach((c, i) => c.setAttribute('aria-pressed', String(i === n)));
+    chips.forEach((c, i) =>
+      c.addEventListener('click', () => {
+        const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        list.scrollTo({ top: parts[i].offsetTop, behavior: calm ? 'auto' : 'smooth' });
+        mark(i);
+      }),
+    );
+    list.addEventListener('scrollend', () => {
+      const end = list.scrollTop + list.clientHeight >= list.scrollHeight - 2;
+      const at = parts.findLastIndex((p) => p.offsetTop <= list.scrollTop + 8);
+      if (!end) mark(Math.max(0, at));
+    });
+  }
+</script>
+
 <style>
   .phone-wrap {
     margin: 0;
@@ -74,7 +90,6 @@ const espresso = DEMO_MENU.filter((i) => i.category === 'Espresso Bar').slice(0,
     padding: 10px;
     box-shadow: var(--shadow-xl);
     position: relative;
-    animation: float 5.5s ease-in-out infinite;
   }
   .notch {
     position: absolute;
@@ -125,29 +140,45 @@ const espresso = DEMO_MENU.filter((i) => i.category === 'Espresso Bar').slice(0,
     margin-bottom: 14px;
   }
   .chip {
-    font-size: 10px;
-    padding: 4px 10px;
+    font: inherit;
+    font-size: 12px;
+    min-height: 34px;
+    padding: 0 11px;
+    background: none;
+    cursor: pointer;
     border-radius: var(--radius-pill);
     border: 1px solid #d9cdb4;
     color: #6f6147;
     white-space: nowrap;
   }
-  .chip.active {
+  .chip[aria-pressed='true'] {
     background: #2e2417;
     border-color: #2e2417;
     color: #fdf8ee;
   }
   .menu-list {
+    position: relative;
+    height: 290px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    font-size: 14px;
+  }
+  .menu-list section {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 11px;
+    padding-bottom: 20px;
+  }
+  .menu-list section:last-child {
+    min-height: 290px;
   }
   .menu-sub {
     font-family: var(--font-display);
     font-weight: 600;
     color: #221a0f;
-    margin-top: 10px;
-    font-size: 13px;
+    margin: 0;
+    font-size: 17px;
   }
   .menu-row {
     display: flex;
@@ -161,7 +192,7 @@ const espresso = DEMO_MENU.filter((i) => i.category === 'Espresso Bar').slice(0,
   }
   .menu-price {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 13px;
     color: #221a0f;
   }
   .pop {
@@ -172,7 +203,7 @@ const espresso = DEMO_MENU.filter((i) => i.category === 'Espresso Bar').slice(0,
   }
   .qr-chip {
     position: absolute;
-    bottom: -18px;
+    bottom: -30px;
     right: max(0px, calc(50% - 200px));
     display: flex;
     align-items: center;

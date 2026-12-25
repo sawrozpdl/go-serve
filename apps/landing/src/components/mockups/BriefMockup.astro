@@ -1,122 +1,163 @@
 ---
-/* The morning brief, as it actually arrives.
+/* The morning brief, with the rows behind each finding one tap away.
  *
- * This is the site's most important asset. Every other mockup shows a screen
- * you have to go and look at; this one shows the product doing something while
- * the owner is asleep, which is the entire claim.
- *
- * The findings are REAL sentences, produced verbatim by the detectors in
- * internal/insight against the anchor cafe's own data — the unallocated spend,
- * the void rate, the cost coverage. Nothing here is written for the website.
- * If the wording in the product changes, this should change with it.
- */
+ * The sentences are the ones the product writes (internal/insight, and the
+ * confidence line in internal/mail/insight_brief.go), filled with the made-up
+ * cafe's figures. If the wording in the product changes, change it here too.
+ * Native <details>, so it works without any script. */
 import MockFrame from './MockFrame.astro';
+import { DEMO_CAFE } from '../../data/demo-menu';
 
 const findings = [
   {
-    sev: 'bad',
-    label: 'Unallocated spend',
+    label: 'Walnut Brownie',
     detail:
-      "None of the last 30 days' Rs 91,570.00 of spending is attributed to a part of the menu, so profit by category counts ingredient cost only and reads high for every category.",
+      'Walnut Brownie costs Rs 228.00 and sells for Rs 210.00, so every one loses Rs 18.00. That is Rs 828.00 given away across 46 sold in the last 30 days — usually a supplier price rise that the menu price never caught up with.',
+    head: ['Week', 'Sold', 'Lost'],
+    rows: [
+      ['1 to 7', '9', 'Rs 162'],
+      ['8 to 14', '12', 'Rs 216'],
+      ['15 to 21', '11', 'Rs 198'],
+      ['22 to 30', '14', 'Rs 252'],
+    ],
   },
   {
-    sev: 'warn',
     label: 'Voided sales',
     detail:
-      '84 items worth Rs 19,515.00 were voided in the last 30 days — 4.6% of takings. Voids are normal at the till, but at this level it is worth knowing whether they are corrections, kitchen mistakes, or something else.',
+      '31 items worth Rs 10,750.00 were voided in the last 30 days — 4.2% of takings. Voids are normal at the till, but at this level it is worth knowing whether they are corrections, kitchen mistakes, or something else.',
+    head: ['Latest', 'Item', 'Value'],
+    rows: [
+      ['Thu 8:42 PM', 'Chicken Momo × 2', 'Rs 640'],
+      ['Thu 7:15 PM', 'Mocha', 'Rs 280'],
+      ['Wed 9:03 PM', 'Cheese Fried Rice × 3', 'Rs 900'],
+      ['', 'and 28 more', ''],
+    ],
   },
   {
-    sev: 'warn',
-    label: 'Drawer reconciliation',
+    label: 'Cost coverage',
     detail:
-      '1 of the last 14 trading days ended without closing the drawer. Those days have no count behind them, so if cash went missing on one there is no way to tell.',
+      "About Rs 38,400.00 of the last 30 days' sales came from items with no cost recorded (15% of revenue). Those items report as pure profit, so your margin is currently reported higher than it really is.",
+    head: ['No cost yet', '', 'Sales'],
+    rows: [
+      ['Cheese Fried Rice', '', 'Rs 21,600'],
+      ['Mocha', '', 'Rs 16,800'],
+    ],
   },
 ];
 ---
 
 <MockFrame
-  label="Inbox — 6:40 AM"
-  ariaLabel="A morning brief email from GoServe listing three things found in the cafe's books overnight"
+  live
+  label="Inbox · 6:40 AM"
+  ariaLabel="A sample morning brief email listing three things found in the cafe's books overnight"
 >
   <div class="brief">
-    <p class="brief-from">Sahan Cafe · your morning brief</p>
+    <p class="brief-from">{DEMO_CAFE} · your morning brief</p>
     <p class="brief-conf">
-      Your books are <span class="num">63%</span> complete — the gaps are listed below, and they make
-      profit read higher than it is.
+      Your books are 85% complete — the gaps are listed below, and they make profit read higher than
+      it is.
     </p>
-
-    <ul class="brief-list">
-      {
-        findings.map((f) => (
-          <li class={`brief-item ${f.sev}`}>
+    {
+      findings.map((f, i) => (
+        <details class="brief-item" name="finding" open={i === 0}>
+          <summary>
             <span class="brief-label">{f.label}</span>
             <span class="brief-detail">{f.detail}</span>
-          </li>
-        ))
-      }
-    </ul>
-
-    <p class="brief-foot">and 3 more findings not listed here.</p>
+          </summary>
+          <table>
+            <thead>
+              <tr>
+                {f.head.map((h) => (
+                  <th scope="col">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {f.rows.map((r) => (
+                <tr>
+                  {r.map((c) => (
+                    <td>{c}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ))
+    }
   </div>
 </MockFrame>
 
 <style>
   .brief {
-    padding: clamp(16px, 2.2vw, 24px);
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    padding: clamp(4px, 1.4vw, 14px);
   }
   .brief-from {
-    font-family: var(--font-mono);
-    font-size: var(--text-2xs, 10px);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--ink-300);
-    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    color: var(--ink-50);
   }
   .brief-conf {
-    margin: 0;
-    font-size: var(--text-sm);
+    margin: 6px 0 14px;
     color: var(--ink-200);
-    line-height: 1.55;
   }
-  .brief-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  /* The severity spine is the same device the product uses, so the email in the
-   * screenshot and the findings page read as one system. */
   .brief-item {
-    border-left: 3px solid var(--ink-500);
-    padding-left: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
+    border-top: 1px solid var(--ink-700);
   }
-  .brief-item.bad {
-    border-left-color: var(--danger-fg, #e5484d);
+  summary {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 16px;
+    padding: 14px 0;
+    cursor: pointer;
+    list-style: none;
   }
-  .brief-item.warn {
-    border-left-color: var(--amber-fg);
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::after {
+    content: '+';
+    grid-area: 1 / 2;
+    font-size: 1.2rem;
+    line-height: 1.2;
+    color: var(--amber-fg);
+  }
+  [open] > summary::after {
+    content: '−';
   }
   .brief-label {
     font-weight: 600;
-    font-size: var(--text-sm);
+    color: var(--ink-50);
   }
   .brief-detail {
-    font-size: var(--text-xs);
+    grid-column: 1 / -1;
+    font-size: var(--text-md);
     line-height: 1.55;
+    color: var(--ink-200);
+  }
+  table {
+    width: 100%;
+    margin: 0 0 16px;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+    background: var(--ink-850);
+    border-radius: var(--radius-sm);
+  }
+  th,
+  td {
+    padding: 7px 12px;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+  }
+  th {
+    font-weight: 500;
     color: var(--ink-300);
   }
-  .brief-foot {
-    margin: 0;
-    font-size: var(--text-xs);
-    font-style: italic;
-    color: var(--ink-400);
+  td {
+    border-top: 1px solid var(--ink-700);
+  }
+  th:last-child,
+  td:last-child {
+    text-align: right;
   }
 </style>

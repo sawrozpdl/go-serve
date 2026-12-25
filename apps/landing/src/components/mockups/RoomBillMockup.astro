@@ -1,0 +1,47 @@
+---
+/* A guest's one bill, from the live demo's own cafe and maths. */
+import MockFrame from './MockFrame.astro';
+import { initial, nightsQuote, stayTotal } from '../../demo/engine';
+
+const stay = initial.stays.r101;
+const rs = (cents: number) => `Rs ${(cents / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+---
+
+<MockFrame label="Room 101" ariaLabel="A sample guest bill: two nights and a dinner on one total">
+  <div class="rb">
+    <p class="rb-guest">{stay.guest}</p>
+    <div class="rb-row"><span>{stay.nights} nights, with service and VAT</span><span class="leader"></span><span class="num">{rs(nightsQuote(stay).total_cents)}</span></div>
+    {
+      stay.charges.map((c) => (
+        <div class="rb-row"><span>{c.label}</span><span class="leader" /><span class="num">{rs(c.cents)}</span></div>
+      ))
+    }
+    <div class="rb-row rb-total"><span>One bill</span><span class="leader"></span><span class="num">{rs(stayTotal(stay))}</span></div>
+  </div>
+</MockFrame>
+
+<style>
+  .rb {
+    padding: 8px 6px 12px;
+  }
+  .rb-guest {
+    font-family: var(--font-display);
+    font-style: italic;
+    font-size: 1.5rem;
+    color: var(--ink-50);
+    margin-bottom: 14px;
+  }
+  .rb-row {
+    display: flex;
+    align-items: baseline;
+    padding: 6px 0;
+  }
+  .rb-total {
+    margin-top: 8px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--ink-500);
+    font-weight: 600;
+    font-size: 1.15rem;
+    color: var(--ink-50);
+  }
+</style>
