@@ -24,6 +24,10 @@ type DraftCartState = {
    *  meal does not occupy one. */
   staffMeal: boolean;
   items: OrderItemRow[];
+  /** The server tab this draft opened, when its lines were then refused. Kept so
+   *  a second try fills that tab instead of opening another. */
+  openedId: string | null;
+  setOpenedId: (id: string | null) => void;
   /** Begin a fresh draft for a table (or walk-in when null), discarding any
    *  prior unsent draft. */
   startDraft: (tableId: string | null, tableName: string | null) => void;
@@ -43,16 +47,18 @@ export const useDraftCart = create<DraftCartState>((set) => ({
   label: '',
   staffMeal: false,
   items: [],
+  openedId: null,
+  setOpenedId: (openedId) => set({ openedId }),
   startDraft: (tableId, tableName) =>
-    set({ tableId, tableName, label: '', staffMeal: false, items: [] }),
+    set({ tableId, tableName, label: '', staffMeal: false, items: [], openedId: null }),
   // Matches the label OpenOrder writes, so the draft reads the same as the tab
   // it becomes.
   startStaffMealDraft: () =>
-    set({ tableId: null, tableName: null, label: 'Staff meals', staffMeal: true, items: [] }),
+    set({ tableId: null, tableName: null, label: 'Staff meals', staffMeal: true, items: [], openedId: null }),
   setItems: (updater) => set((s) => ({ items: updater(s.items) })),
   setLabel: (label) => set({ label }),
   clear: () =>
-    set({ tableId: null, tableName: null, label: '', staffMeal: false, items: [] }),
+    set({ tableId: null, tableName: null, label: '', staffMeal: false, items: [], openedId: null }),
 }));
 
 /** Non-React accessor for the floor entry points (outside the component tree). */

@@ -351,6 +351,9 @@ export type AddOrderItemsVars = {
    *  ids and the server prices them; the cache needs names and amounts to show
    *  the sub-lines before the refetch lands. */
   optimisticAddOns?: OrderItemAddOn[];
+  /** Whole cached lines to show at once, for a batch (a tab built on the device
+   *  and sent in one go). Same ids as `items`. */
+  optimisticLines?: OrderItemRow[];
 };
 
 export type HistoryPayment = {

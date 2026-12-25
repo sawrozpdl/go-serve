@@ -36,7 +36,13 @@ export function SyncReviewTray() {
       const fresh = await openOrder.mutateAsync({});
       await addItems.mutateAsync({
         orderId: fresh.id,
-        items: p.items.map((it) => ({ ...it, id: crypto.randomUUID() })),
+        items: p.items.map((it) => ({
+          ...it,
+          id: crypto.randomUUID(),
+          ...(it.add_ons
+            ? { add_ons: it.add_ons.map((a) => ({ ...a, id: crypto.randomUUID() })) }
+            : {}),
+        })),
       });
       removeOp(op.id);
       toast.success('Re-applied to a new walk-in tab', op.label);

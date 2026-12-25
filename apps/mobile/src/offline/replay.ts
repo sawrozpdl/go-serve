@@ -6,7 +6,8 @@
  * Failure handling mirrors web:
  *   status 0   — still offline: op back to 'queued', retry next transition
  *   5xx        — transient server trouble: keep 'queued', retry later
- *   4xx        — server rejected (tab settled elsewhere, item gone): mark
+ *   401/408/429 — nothing wrong with the change itself: keep 'queued'
+ *   other 4xx  — server rejected (tab settled elsewhere, item gone): mark
  *                'needs_review' and HALT that order's chain (later ops likely
  *                depend on the failed one). Surfaced in the tray, never dropped.
  *
@@ -30,9 +31,12 @@ import {
 
 /** How to treat a failed replay attempt. */
 export function classifyFailure(status: number): 'retry' | 'review' {
-  // 0 = network down (still offline); 5xx = transient. Both retry later.
-  if (status === 0 || status >= 500) return 'retry';
-  return 'review'; // 4xx: the server rejected it — needs a human.
+  // Nothing wrong with the change itself: network down (0), server trouble
+  // (5xx), a login being renewed (401), a slow request (408), too many (429).
+  if (status === 0 || status === 401 || status === 408 || status === 429 || status >= 500) {
+    return 'retry';
+  }
+  return 'review'; // other 4xx: the server rejected it — needs a human.
 }
 
 /** Fire the real network request for one queued op. */
@@ -71,6 +75,7 @@ export type ReplayDeps = {
 export async function runReplay(deps: ReplayDeps): Promise<Set<string>> {
   const ops = replayableOps(deps.getOps());
   const touched = new Set<string>();
+  const refused = new Set<string>();
   if (ops.length === 0) return touched;
 
   await Promise.all(
@@ -92,6 +97,7 @@ export async function runReplay(deps: ReplayDeps): Promise<Set<string>> {
               code: err.code,
               message: err.message ?? 'Rejected on sync',
             });
+            refused.add(op.orderId);
           }
           return; // halt this order's chain either way
         }
@@ -99,33 +105,48 @@ export async function runReplay(deps: ReplayDeps): Promise<Set<string>> {
     }),
   );
 
-  if (touched.size > 0) deps.onTouched([...touched]);
+  // A refused change is still showing optimistically, so its tab needs the
+  // server's version too.
+  const stale = new Set([...touched, ...refused]);
+  if (stale.size > 0) deps.onTouched([...stale]);
   return touched;
 }
 
 let replayInFlight = false;
+let replayAgain = false;
 
 /** App-facing entry point: wires the real queue + api + cache invalidation and
- * guards against overlapping runs. */
+ * guards against overlapping runs. A call made while one is running asks for
+ * another pass, so a change queued behind it doesn't wait for the 30s sweep. */
 export async function replayQueuedOps(qc: QueryClient): Promise<void> {
+  replayAgain = true;
   if (replayInFlight) return;
   replayInFlight = true;
   try {
-    await runReplay({
-      getOps: getQueuedOps,
-      setStatus: setOpStatus,
-      remove: removeOp,
-      exec: execQueuedOp,
-      onTouched: () => {
-        // ['order'] / ['orders'] are prefix matches → every open order + list
-        // refetches to server truth for whatever the replay changed.
-        void qc.invalidateQueries({ queryKey: ['order'] });
-        void qc.invalidateQueries({ queryKey: ['orders'] });
-        void qc.invalidateQueries({ queryKey: ['tables'] });
-        void qc.invalidateQueries({ queryKey: ['kitchen-tickets'] });
-      },
-    });
+    while (replayAgain) {
+      replayAgain = false;
+      await replayPass(qc);
+    }
   } finally {
     replayInFlight = false;
   }
+}
+
+function replayPass(qc: QueryClient): Promise<Set<string>> {
+  return runReplay({
+    getOps: getQueuedOps,
+    setStatus: setOpStatus,
+    remove: removeOp,
+    exec: execQueuedOp,
+    onTouched: () => {
+      // ['order'] / ['orders'] are prefix matches → every open order + list
+      // refetches to server truth for whatever the replay changed.
+      void qc.invalidateQueries({ queryKey: ['order'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+      void qc.invalidateQueries({ queryKey: ['tables'] });
+      void qc.invalidateQueries({ queryKey: ['kitchen-tickets'] });
+      void qc.invalidateQueries({ queryKey: ['order-quote'] });
+      void qc.invalidateQueries({ queryKey: ['order-adjustments'] });
+    },
+  });
 }

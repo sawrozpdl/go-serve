@@ -17,6 +17,13 @@
 
 import { useEffect, useRef } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  mapEventToInvalidations,
+  pollInvalidations,
+  reconnectInvalidations,
+  type InvalidationKey,
+  type WSEvent,
+} from '@cafe-mgmt/api-types';
 
 // After this many connect attempts that never reached `onopen`, switch to
 // HTTP polling. Keep low enough that a user on a flaky network sees data
@@ -40,12 +47,6 @@ import { useTenant } from './tenant';
 // when REST is proxied. Falls back to API_BASE, then to the page origin.
 const WS_BASE = (import.meta.env.VITE_WS_BASE_URL ?? '').replace(/\/+$/, '');
 
-type WSEvent = {
-  topic: 'kitchen' | 'tables' | 'orders' | 'finance';
-  action: string;
-  ref?: { order_id?: string; item_id?: string; service_table_id?: string; owner_id?: string; loan_id?: string };
-};
-
 /**
  * Mount this once at the app root (after auth + tenant are resolved).
  * It owns a single WS connection that lives as long as the tenant slug
@@ -66,11 +67,15 @@ export function useRealtime() {
   // Per-connection flag: did this socket reach onopen? Distinguishes
   // "couldn't connect" from "connected then dropped" in onclose.
   const openedOnce = useRef(false);
+  // Has ANY socket opened for this workspace? The next open is then a
+  // reconnect, and whatever was announced in between has to be fetched.
+  const everOpened = useRef(false);
 
   useEffect(() => {
     if (!slug) return;
     closedByUs.current = false;
     failedOpens.current = 0;
+    everOpened.current = false;
 
     const apiBaseIsAbsolute = /^https?:\/\//i.test(API_BASE);
     const rawOrigin = WS_BASE || (apiBaseIsAbsolute ? API_BASE : location.origin);
@@ -127,6 +132,8 @@ export function useRealtime() {
         openedOnce.current = true;
         stopPolling();
         setConnectivityMode('ws');
+        if (everOpened.current) refreshAfterGap(qc, slug);
+        everOpened.current = true;
       };
       ws.onmessage = (msg) => {
         try {
@@ -170,76 +177,41 @@ export function useRealtime() {
   }, [slug, qc]);
 }
 
-// pollAll invalidates the same query families the WS dispatcher targets,
-// so the UI stays close to live even when the socket is unreachable.
-//
 // invalidateQueries does a prefix match and (by default) only refetches
-// queries that are currently mounted, so this is cheap when the user
-// isn't looking at a given view — at most one round-trip per active
-// query family per tick.
+// queries that are currently mounted, so these are cheap when the user isn't
+// looking at a given view — at most one round-trip per active query.
+function invalidate(qc: QueryClient, keys: InvalidationKey[]) {
+  for (const queryKey of keys) qc.invalidateQueries({ queryKey: [...queryKey] });
+}
+
+/** Stay close to live while the socket is unreachable. */
 function pollAll(qc: QueryClient, slug: string) {
-  qc.invalidateQueries({ queryKey: ['kitchen-tickets', slug] });
-  qc.invalidateQueries({ queryKey: ['tables', slug] });
-  qc.invalidateQueries({ queryKey: ['orders'] });
-  // Single-order detail (TabPage) uses ['order', slug, orderId]; prefix
-  // match covers any open detail tab without us tracking which one.
-  qc.invalidateQueries({ queryKey: ['order'] });
+  invalidate(qc, pollInvalidations(slug));
+}
+
+/** Catch up after the socket was down: events are never replayed. */
+function refreshAfterGap(qc: QueryClient, slug: string) {
+  invalidate(qc, reconnectInvalidations(slug));
+}
+
+/** The order queries this browser keeps canonical itself while editing a tab. */
+const SELF_MAINTAINED = new Set(['order', 'order-quote', 'order-adjustments']);
+
+/** Which queries an event makes stale, for THIS browser.
+ *
+ *  If it just changed the order itself, the change is already applied
+ *  optimistically and reconciled — refetching would only churn the open tab pad
+ *  and shift cards under the user's finger. Other devices, which never marked
+ *  the order, still refetch. Payments and discounts aren't applied
+ *  optimistically, so for those only the tab itself is skipped. */
+export function keysForEvent(ev: WSEvent, slug: string, ownEcho: boolean): InvalidationKey[] {
+  const keys = mapEventToInvalidations(ev, slug);
+  if (!ownEcho || ev.topic !== 'orders') return keys;
+  const lineChange = ev.action.startsWith('order.item');
+  return keys.filter((k) => (lineChange ? !SELF_MAINTAINED.has(String(k[0])) : k[0] !== 'order'));
 }
 
 function dispatch(qc: QueryClient, slug: string, ev: WSEvent) {
-  // Topic → query invalidations. Stays narrow to avoid refetch storms;
-  // a coarse hammer (invalidate everything) would be simpler but cause
-  // unnecessary requests on busy floors.
-  switch (ev.topic) {
-    case 'kitchen':
-      qc.invalidateQueries({ queryKey: ['kitchen-tickets', slug] });
-      break;
-    case 'tables':
-      qc.invalidateQueries({ queryKey: ['tables', slug] });
-      // Floor view also reads orders to overlay tab amounts.
-      qc.invalidateQueries({ queryKey: ['orders'] });
-      break;
-    case 'orders': {
-      qc.invalidateQueries({ queryKey: ['orders'] });
-      const orderID = ev.ref?.order_id;
-      // If THIS browser just mutated the order, the change is already applied
-      // optimistically and reconciled — refetching would only churn the open
-      // tab pad and shift cards under the user's finger. Skip the order-detail
-      // and settle-quote refetches for our own echo; other devices (which never
-      // marked this order) still refetch. The cross-view invalidations above
-      // (['orders']) and below (['kitchen-tickets']) still run.
-      const ownEcho = orderID ? wasRecentlyMutatedLocally(orderID) : false;
-      if (orderID && !ownEcho) {
-        qc.invalidateQueries({ queryKey: ['order', slug, orderID] });
-      }
-      // Item-level changes come on this topic too — refresh kitchen tickets
-      // and the settle quote so an open settle view on another device reflects
-      // newly added/edited/voided lines instead of a stale total.
-      if (ev.action.startsWith('order.item.') || ev.action === 'order.items.sent') {
-        qc.invalidateQueries({ queryKey: ['kitchen-tickets', slug] });
-        if (orderID && !ownEcho) {
-          qc.invalidateQueries({ queryKey: ['order-quote', slug, orderID] });
-        }
-      }
-      // Payment events move drawer money — refresh an open settle modal's
-      // payment list and the shift's live expected-cash on other devices.
-      if (ev.action.startsWith('order.payment.')) {
-        if (orderID) {
-          qc.invalidateQueries({ queryKey: ['order-payments', slug, orderID] });
-          qc.invalidateQueries({ queryKey: ['order-quote', slug, orderID] });
-        }
-        qc.invalidateQueries({ queryKey: ['current-shift', slug] });
-        qc.invalidateQueries({ queryKey: ['shift-payments', slug] });
-      }
-      break;
-    }
-    case 'finance': {
-      // Owner ledger / cafe balance changes — refresh anything money-shaped.
-      qc.invalidateQueries({ queryKey: ['cafe-balance'] });
-      qc.invalidateQueries({ queryKey: ['cafe-owners'] });
-      qc.invalidateQueries({ queryKey: ['owner-ledger'] });
-      qc.invalidateQueries({ queryKey: ['accounts-balances'] });
-      break;
-    }
-  }
+  const orderID = ev.ref?.order_id;
+  invalidate(qc, keysForEvent(ev, slug, !!orderID && wasRecentlyMutatedLocally(orderID)));
 }

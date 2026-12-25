@@ -50,7 +50,11 @@ function harness(initial: QueuedOp[], fail: Record<string, number> = {}) {
 }
 
 describe('classifyFailure', () => {
-  it('retries on offline (0) and 5xx, reviews on 4xx', () => {
+  it.each([401, 408, 429])('%i says nothing about the change itself: retry', (s) => {
+    expect(classifyFailure(s)).toBe('retry');
+  });
+
+  it('retries on offline (0) and 5xx, reviews on other 4xx', () => {
     expect(classifyFailure(0)).toBe('retry');
     expect(classifyFailure(500)).toBe('retry');
     expect(classifyFailure(503)).toBe('retry');

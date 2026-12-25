@@ -21,6 +21,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import * as Crypto from 'expo-crypto';
 import { mmkvStorage } from '../lib/zustandStorage';
+import { isOffline } from '../stores/connectivity';
 import type { AddOnChoice } from '@cafe-mgmt/api-types';
 
 export type QueuedOpKind = 'add_items' | 'update_item' | 'void_item' | 'send_kitchen';
@@ -237,4 +238,43 @@ export function explainFailure(failure: QueuedFailure | undefined): FailureExpla
     next: 'Retry it, or discard it and redo the change on the live tab.',
     retryable: true,
   };
+}
+
+/** True while changes are still on their way to the server — for one order, or
+ *  for any when no id is given. */
+export function hasUnsentOps(orderId?: string): boolean {
+  return replayableOps(getQueuedOps()).some((o) => orderId === undefined || o.orderId === orderId);
+}
+
+/** Send an order change now, or queue it when it can't be sent.
+ *
+ *  Queues when the device is offline; when the request never got through (wifi
+ *  up but the internet down looks fine until something fails); and when earlier
+ *  changes to the same tab are still queued, because overtaking them would edit
+ *  a line the server hasn't heard of yet. Every queueable change is safe to send
+ *  twice, so a request that arrived but whose answer was lost is harmless.
+ *
+ *  `queued` returns the result to show meanwhile; `kick` starts a replay. */
+export async function sendOrQueue<T>(
+  op: Pick<QueuedOp, 'tenantSlug' | 'orderId' | 'kind' | 'payload' | 'label'>,
+  send: () => Promise<T>,
+  queued: () => T,
+  kick: () => void,
+): Promise<T> {
+  const queue = () => {
+    enqueueOp(op);
+    return queued();
+  };
+  if (isOffline()) return queue();
+  if (hasUnsentOps(op.orderId)) {
+    const result = queue();
+    kick();
+    return result;
+  }
+  try {
+    return await send();
+  } catch (e) {
+    if ((e as { status?: number }).status === 0) return queue();
+    throw e;
+  }
 }

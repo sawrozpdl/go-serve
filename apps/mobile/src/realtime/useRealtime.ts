@@ -11,7 +11,13 @@
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { mapEventToInvalidations, pollInvalidations, type WSEvent } from '@cafe-mgmt/api-types';
+import {
+  mapEventToInvalidations,
+  pollInvalidations,
+  reconnectInvalidations,
+  type InvalidationKey,
+  type WSEvent,
+} from '@cafe-mgmt/api-types';
 import { useTenantStore } from '../stores/tenant';
 import { isDemoMode } from '../stores/auth';
 import { setConnectivityMode, isOffline } from '../stores/connectivity';
@@ -20,7 +26,7 @@ import { getWSTicket, wsUrl } from './ws';
 const POLL_AFTER_FAILURES = 3;
 const POLL_INTERVAL_MS = 5000;
 
-function invalidate(qc: QueryClient, keys: ReturnType<typeof pollInvalidations>) {
+function invalidate(qc: QueryClient, keys: InvalidationKey[]) {
   for (const queryKey of keys) qc.invalidateQueries({ queryKey: [...queryKey] });
 }
 
@@ -35,6 +41,8 @@ export function useRealtime() {
   const attempts = useRef(0);
   const failedOpens = useRef(0);
   const openedOnce = useRef(false);
+  // Has ANY socket opened for this workspace? The next open is then a reconnect.
+  const everOpened = useRef(false);
 
   useEffect(() => {
     // Guest mode: nothing to subscribe to, and a socket that can't open would
@@ -43,6 +51,7 @@ export function useRealtime() {
     if (!slug || isDemoMode()) return;
     closedByUs.current = false;
     failedOpens.current = 0;
+    everOpened.current = false;
 
     const stopPolling = () => {
       if (pollTimer.current !== null) {
@@ -87,6 +96,9 @@ export function useRealtime() {
         openedOnce.current = true;
         stopPolling();
         setConnectivityMode('ws');
+        // Events are never replayed: fetch whatever was announced meanwhile.
+        if (everOpened.current) invalidate(qc, reconnectInvalidations(slug));
+        everOpened.current = true;
       };
       ws.onmessage = (msg) => {
         try {

@@ -451,6 +451,9 @@ export function SettleSheet({
                                         method: p.method,
                                         amount_cents: p.amount_cents,
                                         reference_no: p.reference_no || undefined,
+                                        // A credit payment belongs to an account;
+                                        // without it the server refuses.
+                                        house_tab_id: p.house_tab_id || undefined,
                                       },
                                       {
                                         onSuccess: () => toast.success('Payment put back'),

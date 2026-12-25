@@ -25,8 +25,10 @@ import { toast } from './toast';
 import { formatNPR } from '@/components/Money';
 import { fmtDayWithRelative, todayIso } from './dates';
 import {
-  enqueueOp,
+  classifyFailure,
+  hasUnsentOps,
   removeOp,
+  sendOrQueue,
   setOpStatus,
   getQueuedOps,
   type QueuedOp,
@@ -900,6 +902,51 @@ export function getWSTicket(slug: string): Promise<{ ticket: string }> {
   return request<{ ticket: string }>('POST', '/v1/ws-ticket', { tenantSlug: slug });
 }
 
+export type McpScope = 'read_sales' | 'read_inventory' | 'read_finance' | 'write_followup';
+export type McpConnection = {
+  id: string;
+  label: string;
+  scopes: McpScope[];
+  /** Whose permissions the connector borrows. */
+  actor: string;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+};
+
+export function useMcpConnections() {
+  const { slug } = useTenant();
+  return useQuery<McpConnection[], ApiError>({
+    queryKey: ['mcp-connections', slug],
+    enabled: !!slug,
+    queryFn: () =>
+      request<{ connections: McpConnection[] }>('GET', '/v1/mcp/connections', {
+        tenantSlug: slug!,
+      }).then((r) => r.connections),
+  });
+}
+
+/** `url` carries the secret and comes back exactly once, so it stays in the
+ *  mutation result and never enters the (persisted) query cache. */
+export function useCreateMcpConnection() {
+  const { slug } = useTenant();
+  const qc = useQueryClient();
+  return useMutation<{ id: string; url: string }, ApiError, { label: string; scopes: McpScope[] }>({
+    gcTime: 0,
+    mutationFn: (body) => request('POST', '/v1/mcp/connections', { tenantSlug: slug!, body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['mcp-connections', slug] }),
+  });
+}
+
+export function useRevokeMcpConnection() {
+  const { slug } = useTenant();
+  const qc = useQueryClient();
+  return useMutation<void, ApiError, string>({
+    mutationFn: (id) => request('DELETE', `/v1/mcp/connections/${id}`, { tenantSlug: slug! }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['mcp-connections', slug] }),
+  });
+}
+
 /** GDPR — trigger a personal-data download. The endpoint streams a JSON
  *  attachment, so we fetch it as a Blob and let the browser save it. */
 export function useExportMyData() {
@@ -1650,10 +1697,18 @@ export function useOrders(status?: OrderStatus) {
 
 export function useOrder(orderId: string | undefined) {
   const { slug } = useTenant();
+  const qc = useQueryClient();
   return useQuery<Order, ApiError>({
     queryKey: ['order', slug, orderId],
     enabled: !!slug && !!orderId,
-    queryFn: () => request<Order>('GET', `/v1/orders/${orderId}`, { tenantSlug: slug! }),
+    // While this browser still has unsent changes to the tab, what it shows is
+    // newer than what the server has: a refetch would make those lines vanish,
+    // and staff would add them again. The replay refreshes the tab when done.
+    queryFn: async () => {
+      const fresh = await request<Order>('GET', `/v1/orders/${orderId}`, { tenantSlug: slug! });
+      const shown = qc.getQueryData<Order>(['order', slug, orderId]);
+      return shown && hasUnsentOps(orderId) ? shown : fresh;
+    },
   });
 }
 
@@ -1758,29 +1813,52 @@ export function wasRecentlyMutatedLocally(orderId: string): boolean {
   return true;
 }
 
+// The order changes the offline queue understands. TanStack's default mode holds
+// a mutation back while the browser says it is offline, so mutationFn never ran
+// and the change never reached our queue: it sat in memory and a reload lost it.
+const QUEUEABLE = 'always' as const;
+
+/** True while this order's latest changes haven't reached the server, so a
+ *  refetch would bring back a tab without them. */
+export function awaitingReplay(orderId: string): boolean {
+  return isOffline() || hasUnsentOps(orderId);
+}
+
+/** Undo one refused line change, leaving the rest of the tab alone, then ask the
+ *  server for the truth (the line may have been changed elsewhere). */
+function restoreLine(qc: QueryClient, key: unknown[], prev: Order | undefined, itemId: string) {
+  const line = prev?.items?.find((i) => i.id === itemId);
+  if (line) {
+    patchOrderCache(qc, key, (o) => ({
+      ...o,
+      items: (o.items ?? []).map((i) => (i.id === itemId ? line : i)),
+    }));
+  }
+  qc.invalidateQueries({ queryKey: key });
+}
 
 export function useAddOrderItems() {
   const { slug } = useTenant();
   const qc = useQueryClient();
   return useMutation<{ items: OrderItemRow[] }, ApiError, AddOrderItemsVars, { prev?: Order }>({
-    mutationFn: ({ orderId, items, optimistic }) => {
-      if (isOffline()) {
-        // Capture for replay-on-reconnect; the optimistic cache row (below)
-        // is the user-visible result for now.
-        const label = optimistic
-          ? `${items[0]?.qty ?? 1}× ${optimistic.menu_item_name}`
-          : `Add ${items.length} item(s)`;
-        enqueueOp({
+    networkMode: QUEUEABLE,
+    // Queued for replay when it can't be sent; the optimistic cache row (below)
+    // is the user-visible result meanwhile.
+    mutationFn: ({ orderId, items, optimistic }) =>
+      sendOrQueue<{ items: OrderItemRow[] }>(
+        {
           tenantSlug: slug!,
           orderId,
           kind: 'add_items',
           payload: { items } satisfies QueuedAddPayload,
-          label,
-        });
-        return Promise.resolve({ items: [] });
-      }
-      return request('POST', `/v1/orders/${orderId}/items`, { tenantSlug: slug!, body: { items } });
-    },
+          label: optimistic
+            ? `${items[0]?.qty ?? 1}× ${optimistic.menu_item_name}`
+            : `Add ${items.length} item(s)`,
+        },
+        () => request('POST', `/v1/orders/${orderId}/items`, { tenantSlug: slug!, body: { items } }),
+        () => ({ items: [] }),
+        () => void replayQueuedOps(qc),
+      ),
     onMutate: async (vars) => {
       const it0 = vars.items[0];
       for (const it of vars.items) inFlightAddIds.add(it.id);
@@ -1799,6 +1877,10 @@ export function useAddOrderItems() {
             menu_item_name,
             qty: it0.qty,
             unit_price_cents,
+            // Kept apart from the folded price so a later add-on edit re-folds
+            // onto the dish alone, and the extras show while still unsent.
+            base_price_cents: vars.optimistic!.base_price_cents,
+            add_ons: vars.optimisticAddOns ?? [],
             line_cents: it0.qty * unit_price_cents,
             modifiers: it0.modifiers ?? {},
             notes: it0.notes ?? '',
@@ -1812,22 +1894,31 @@ export function useAddOrderItems() {
     onSuccess: (data, vars) => {
       // Reconcile the optimistic row with the server's canonical row (same
       // id — the client generated it) so derived fields match the server.
-      if (vars.optimistic && data.items?.[0]) {
-        const real = data.items[0];
-        patchOrderCache(qc, ['order', slug, vars.orderId], (o) => ({
+      // Lines added without one (a batch, an undo) are appended.
+      if (!data.items?.length) return;
+      patchOrderCache(qc, ['order', slug, vars.orderId], (o) => {
+        const items = o.items ?? [];
+        const real = new Map(data.items.map((i) => [i.id, i]));
+        const known = new Set(items.map((i) => i.id));
+        return {
           ...o,
-          items: (o.items ?? []).map((i) => (i.id === real.id ? { ...real } : i)),
-        }));
-      }
+          items: [...items.map((i) => real.get(i.id) ?? i), ...data.items.filter((i) => !known.has(i.id))],
+        };
+      });
     },
-    onError: (_e, vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(['order', slug, vars.orderId], ctx.prev);
+    onError: (_e, vars) => {
+      // Take back only the refused lines. Restoring a snapshot of the whole tab
+      // would also drop any other line added since.
+      const refused = new Set(vars.items.map((i) => i.id));
+      const key = ['order', slug, vars.orderId];
+      patchOrderCache(qc, key, (o) => ({ ...o, items: (o.items ?? []).filter((i) => !refused.has(i.id)) }));
+      qc.invalidateQueries({ queryKey: key });
     },
     onSettled: (_d, _e, vars) => {
       for (const it of vars.items) inFlightAddIds.delete(it.id);
-      // Offline: a refetch would just error and there's nothing fresher to
-      // pull — the optimistic cache IS the state until replay.
-      if (isOffline()) return;
+      // Unsent: a refetch would error, or bring back a tab without this line.
+      // The optimistic cache IS the state until replay.
+      if (awaitingReplay(vars.orderId)) return;
       // NB: no ['order', …] invalidation — onMutate patched it and onSuccess
       // reconciled the row with the server, so it's already canonical. A refetch
       // here (and the WS echo) would replace the items array reference and churn
@@ -1838,6 +1929,8 @@ export function useAddOrderItems() {
       // The settle quote is a separate query (TabPage + SettleModal read it);
       // without this the settle view shows a stale/empty total until refresh.
       qc.invalidateQueries({ queryKey: ['order-quote', slug, vars.orderId] });
+      // Category promotions are re-computed by the server on every line change.
+      qc.invalidateQueries({ queryKey: ['order-adjustments', slug, vars.orderId] });
     },
   });
 }
@@ -1863,19 +1956,20 @@ export function useUpdateOrderItem() {
     },
     { prev?: Order }
   >({
-    mutationFn: ({ orderId, itemId, patch, offlineLabel }) => {
-      if (isOffline()) {
-        enqueueOp({
+    networkMode: QUEUEABLE,
+    mutationFn: ({ orderId, itemId, patch, offlineLabel }) =>
+      sendOrQueue<void>(
+        {
           tenantSlug: slug!,
           orderId,
           kind: 'update_item',
           payload: { itemId, patch } satisfies QueuedUpdatePayload,
           label: offlineLabel ?? 'Edit line',
-        });
-        return Promise.resolve();
-      }
-      return request('PATCH', `/v1/orders/${orderId}/items/${itemId}`, { tenantSlug: slug!, body: patch });
-    },
+        },
+        () => request('PATCH', `/v1/orders/${orderId}/items/${itemId}`, { tenantSlug: slug!, body: patch }),
+        () => undefined,
+        () => void replayQueuedOps(qc),
+      ),
     onMutate: async ({ orderId, itemId, patch, optimisticAddOns }) => {
       const key = ['order', slug, orderId];
       await qc.cancelQueries({ queryKey: key });
@@ -1901,11 +1995,9 @@ export function useUpdateOrderItem() {
       }));
       return { prev };
     },
-    onError: (_e, vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(['order', slug, vars.orderId], ctx.prev);
-    },
+    onError: (_e, vars, ctx) => restoreLine(qc, ['order', slug, vars.orderId], ctx?.prev, vars.itemId),
     onSettled: (_d, _e, vars) => {
-      if (isOffline()) return; // optimistic cache is the state until replay
+      if (awaitingReplay(vars.orderId)) return; // optimistic cache is the state until replay
       // No ['order', …] invalidation — the optimistic onMutate patch is already
       // canonical; a refetch (and the WS echo, suppressed via the mark below)
       // would only churn the tab pad. See useAddOrderItems.
@@ -1914,8 +2006,9 @@ export function useUpdateOrderItem() {
       // open-orders list must refresh too (matches add/void). The quick-add
       // "stack onto existing line" path routes through here.
       qc.invalidateQueries({ queryKey: ['orders'] });
-      // Keep the settle quote in sync — see useAddOrderItems.
+      // Keep the settle quote and promotions in sync — see useAddOrderItems.
       qc.invalidateQueries({ queryKey: ['order-quote', slug, vars.orderId] });
+      qc.invalidateQueries({ queryKey: ['order-adjustments', slug, vars.orderId] });
     },
   });
 }
@@ -1929,19 +2022,20 @@ export function useVoidOrderItem() {
     { orderId: string; itemId: string; reason: string; offlineLabel?: string },
     { prevOrder?: Order; prevKitchen?: KitchenTicket[] }
   >({
-    mutationFn: ({ orderId, itemId, offlineLabel, ...body }) => {
-      if (isOffline()) {
-        enqueueOp({
+    networkMode: QUEUEABLE,
+    mutationFn: ({ orderId, itemId, offlineLabel, ...body }) =>
+      sendOrQueue<void>(
+        {
           tenantSlug: slug!,
           orderId,
           kind: 'void_item',
           payload: { itemId, reason: body.reason } satisfies QueuedVoidPayload,
           label: offlineLabel ?? 'Remove line',
-        });
-        return Promise.resolve();
-      }
-      return request('POST', `/v1/orders/${orderId}/items/${itemId}/void`, { tenantSlug: slug!, body });
-    },
+        },
+        () => request('POST', `/v1/orders/${orderId}/items/${itemId}/void`, { tenantSlug: slug!, body }),
+        () => undefined,
+        () => void replayQueuedOps(qc),
+      ),
     onMutate: async ({ orderId, itemId }) => {
       const okey = ['order', slug, orderId];
       const kkey = ['kitchen-tickets', slug];
@@ -1962,19 +2056,20 @@ export function useVoidOrderItem() {
       return { prevOrder, prevKitchen };
     },
     onError: (_e, vars, ctx) => {
-      if (ctx?.prevOrder) qc.setQueryData(['order', slug, vars.orderId], ctx.prevOrder);
+      restoreLine(qc, ['order', slug, vars.orderId], ctx?.prevOrder, vars.itemId);
       if (ctx?.prevKitchen) qc.setQueryData(['kitchen-tickets', slug], ctx.prevKitchen);
     },
     onSettled: (_d, _e, vars) => {
-      if (isOffline()) return; // optimistic cache is the state until replay
+      if (awaitingReplay(vars.orderId)) return; // optimistic cache is the state until replay
       // No ['order', …] invalidation — onMutate optimistically flagged the line
       // voided_at and recomputed derived totals, so it's canonical. Marking the
       // order suppresses the WS self-echo (see ws.ts) to avoid a double refetch.
       markLocalOrderMutation(vars.orderId);
       qc.invalidateQueries({ queryKey: ['orders'] });
       qc.invalidateQueries({ queryKey: ['kitchen-tickets', slug] });
-      // Keep the settle quote in sync — see useAddOrderItems.
+      // Keep the settle quote and promotions in sync — see useAddOrderItems.
       qc.invalidateQueries({ queryKey: ['order-quote', slug, vars.orderId] });
+      qc.invalidateQueries({ queryKey: ['order-adjustments', slug, vars.orderId] });
     },
   });
 }
@@ -2238,33 +2333,30 @@ export function useSendOrderToKitchen() {
   const { slug } = useTenant();
   const qc = useQueryClient();
   return useMutation<{ sent: number }, ApiError, string>({
-    mutationFn: (orderId) => {
-      if (isOffline()) {
-        // Queue the send and flip pending lines locally; the kitchen only
-        // actually receives the ticket when the queue replays. The per-line
-        // cloud-off glyph + "waiting to sync" header make that visible.
-        enqueueOp({
-          tenantSlug: slug!,
-          orderId,
-          kind: 'send_kitchen',
-          payload: {},
-          label: 'Send to kitchen',
-        });
-        let sent = 0;
-        patchOrderCache(qc, ['order', slug, orderId], (o) => ({
-          ...o,
-          items: (o.items ?? []).map((i) => {
-            if (i.kitchen_status !== 'pending' || i.voided_at) return i;
-            sent += 1;
-            return { ...i, kitchen_status: 'in_progress', sent_to_kitchen_at: new Date().toISOString() };
-          }),
-        }));
-        return Promise.resolve({ sent });
-      }
-      return request('POST', `/v1/orders/${orderId}/send-to-kitchen`, { tenantSlug: slug! });
-    },
+    networkMode: QUEUEABLE,
+    mutationFn: (orderId) =>
+      sendOrQueue<{ sent: number }>(
+        { tenantSlug: slug!, orderId, kind: 'send_kitchen', payload: {}, label: 'Send to kitchen' },
+        () => request('POST', `/v1/orders/${orderId}/send-to-kitchen`, { tenantSlug: slug! }),
+        () => {
+          // Flip pending lines locally; the kitchen only actually receives the
+          // ticket when the queue replays. The per-line cloud-off glyph +
+          // "waiting to sync" header make that visible.
+          let sent = 0;
+          patchOrderCache(qc, ['order', slug, orderId], (o) => ({
+            ...o,
+            items: (o.items ?? []).map((i) => {
+              if (i.kitchen_status !== 'pending' || i.voided_at) return i;
+              sent += 1;
+              return { ...i, kitchen_status: 'in_progress', sent_to_kitchen_at: new Date().toISOString() };
+            }),
+          }));
+          return { sent };
+        },
+        () => void replayQueuedOps(qc),
+      ),
     onSuccess: (_d, orderId) => {
-      if (isOffline()) return;
+      if (awaitingReplay(orderId)) return;
       qc.invalidateQueries({ queryKey: ['order', slug, orderId] });
       qc.invalidateQueries({ queryKey: ['orders'] });
     },
@@ -3225,6 +3317,7 @@ export function useCloseOrder() {
       qc.invalidateQueries({ queryKey: ['order', slug, orderId] });
       qc.invalidateQueries({ queryKey: ['orders'] });
       qc.invalidateQueries({ queryKey: ['tables'] });
+      qc.invalidateQueries({ queryKey: ['order-history', slug] });
     },
   });
 }
@@ -4846,7 +4939,8 @@ export function useAdminDeleteTenantNote(tenantId: string) {
 //
 // Failure handling:
 //   status 0  — still offline; the op stays 'queued' for the next attempt
-//   4xx       — the server rejected it (tab settled elsewhere, item gone):
+//   401, 408, 429 — nothing wrong with the change itself: keep queued
+//   other 4xx — the server rejected it (tab settled elsewhere, item gone):
 //               mark 'needs_review' and HALT that order's chain (later ops
 //               likely depend on the failed one). Surfaced in the review
 //               tray — never silently dropped.
@@ -4884,60 +4978,73 @@ function execQueuedOp(op: QueuedOp): Promise<unknown> {
 }
 
 let replayInFlight = false;
+let replayAgain = false;
 
+/** Drain the queue. A call made while one is running asks for another pass, so a
+ *  change queued behind it doesn't wait for the 30s sweep. */
 export async function replayQueuedOps(qc: QueryClient): Promise<void> {
+  replayAgain = true;
   if (replayInFlight) return;
   replayInFlight = true;
   try {
-    const ops = getQueuedOps().filter((o) => o.status !== 'needs_review');
-    if (ops.length === 0) return;
-
-    // Group by order, preserving enqueue order within each group.
-    const byOrder = new Map<string, QueuedOp[]>();
-    for (const op of ops) {
-      const chain = byOrder.get(op.orderId) ?? [];
-      chain.push(op);
-      byOrder.set(op.orderId, chain);
-    }
-
-    const touched = new Set<string>(); // orderIds that had at least one success
-
-    await Promise.all(
-      [...byOrder.values()].map(async (chain) => {
-        for (const op of chain) {
-          setOpStatus(op.id, 'replaying');
-          try {
-            await execQueuedOp(op);
-            removeOp(op.id);
-            touched.add(op.orderId);
-          } catch (e) {
-            const err = e as ApiError;
-            if (err.status === 0 || err.status >= 500) {
-              // Still offline / transient — back to queued, retry later.
-              setOpStatus(op.id, 'queued');
-            } else {
-              setOpStatus(op.id, 'needs_review', {
-                status: err.status,
-                code: err.code,
-                message: err.message,
-              });
-            }
-            return; // halt this order's chain either way
-          }
-        }
-      }),
-    );
-
-    // Restore server truth for everything the replay touched. ['order'] is a
-    // prefix match, so every open order detail (any slug/orderId) refetches.
-    if (touched.size > 0) {
-      qc.invalidateQueries({ queryKey: ['order'] });
-      qc.invalidateQueries({ queryKey: ['orders'] });
-      qc.invalidateQueries({ queryKey: ['tables'] });
-      qc.invalidateQueries({ queryKey: ['kitchen-tickets'] });
+    while (replayAgain) {
+      replayAgain = false;
+      await replayPass(qc);
     }
   } finally {
     replayInFlight = false;
+  }
+}
+
+async function replayPass(qc: QueryClient): Promise<void> {
+  const ops = getQueuedOps().filter((o) => o.status !== 'needs_review');
+  if (ops.length === 0) return;
+
+  // Group by order, preserving enqueue order within each group.
+  const byOrder = new Map<string, QueuedOp[]>();
+  for (const op of ops) {
+    const chain = byOrder.get(op.orderId) ?? [];
+    chain.push(op);
+    byOrder.set(op.orderId, chain);
+  }
+
+  let stale = false; // did any tab end up different from what the screen shows?
+
+  await Promise.all(
+    [...byOrder.values()].map(async (chain) => {
+      for (const op of chain) {
+        setOpStatus(op.id, 'replaying');
+        try {
+          await execQueuedOp(op);
+          removeOp(op.id);
+          stale = true;
+        } catch (e) {
+          const err = e as ApiError;
+          if (classifyFailure(err.status) === 'retry') {
+            setOpStatus(op.id, 'queued');
+          } else {
+            setOpStatus(op.id, 'needs_review', {
+              status: err.status,
+              code: err.code,
+              message: err.message,
+            });
+            stale = true; // still showing optimistically
+          }
+          return; // halt this order's chain either way
+        }
+      }
+    }),
+  );
+
+  // Restore server truth for everything the replay touched. ['order'] is a
+  // prefix match, so every open order detail (any slug/orderId) refetches.
+  if (stale) {
+    qc.invalidateQueries({ queryKey: ['order'] });
+    qc.invalidateQueries({ queryKey: ['orders'] });
+    qc.invalidateQueries({ queryKey: ['tables'] });
+    qc.invalidateQueries({ queryKey: ['kitchen-tickets'] });
+    qc.invalidateQueries({ queryKey: ['order-quote'] });
+    qc.invalidateQueries({ queryKey: ['order-adjustments'] });
   }
 }
 

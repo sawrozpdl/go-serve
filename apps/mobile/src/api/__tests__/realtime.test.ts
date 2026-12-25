@@ -1,4 +1,4 @@
-import { mapEventToInvalidations, pollInvalidations, type WSEvent } from '@cafe-mgmt/api-types';
+import { mapEventToInvalidations, pollInvalidations, reconnectInvalidations, type WSEvent } from '@cafe-mgmt/api-types';
 
 const slug = 'sahan';
 const keys = (ev: WSEvent) => mapEventToInvalidations(ev, slug).map((k) => k.join('|'));
@@ -29,7 +29,31 @@ describe('mapEventToInvalidations', () => {
       'order|sahan|o1',
       'kitchen-tickets|sahan',
       'order-quote|sahan|o1',
+      'order-adjustments|sahan|o1',
     ]);
+  });
+
+  // The server says order.items.ADDED (plural); matching only the singular left
+  // an open settle sheet on another till showing the old total.
+  it('order.items.added refreshes the quote and the discounts', () => {
+    const k = keys({ topic: 'orders', action: 'order.items.added', ref: { order_id: 'o1' } });
+    expect(k).toContain('order-quote|sahan|o1');
+    expect(k).toContain('order-adjustments|sahan|o1');
+  });
+
+  it('a discount on another till refreshes what is owed', () => {
+    expect(keys({ topic: 'orders', action: 'order.adjustment.applied', ref: { order_id: 'o1' } })).toEqual([
+      'orders',
+      'order|sahan|o1',
+      'order-quote|sahan|o1',
+      'order-adjustments|sahan|o1',
+    ]);
+  });
+
+  it('closing a bill refreshes History', () => {
+    expect(keys({ topic: 'orders', action: 'order.closed', ref: { order_id: 'o1' } })).toContain(
+      'order-history|sahan',
+    );
   });
 
   it('order.items.sent also refreshes kitchen tickets', () => {
@@ -66,6 +90,14 @@ describe('mapEventToInvalidations', () => {
 
   it('unknown topic → nothing', () => {
     expect(keys({ topic: 'bogus' as WSEvent['topic'], action: 'x' })).toEqual([]);
+  });
+});
+
+describe('reconnectInvalidations', () => {
+  it('covers everything the poll does, plus the open settle sheet and drawer', () => {
+    const k = reconnectInvalidations(slug).map((x) => x.join('|'));
+    expect(k).toEqual(expect.arrayContaining(pollInvalidations(slug).map((x) => x.join('|'))));
+    expect(k).toEqual(expect.arrayContaining(['order-quote|sahan', 'order-payments|sahan', 'current-shift|sahan']));
   });
 });
 

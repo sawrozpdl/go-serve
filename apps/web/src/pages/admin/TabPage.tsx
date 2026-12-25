@@ -41,6 +41,7 @@ import {
   useRenameOrder,
   useSetOrderType,
   orderTypeLabel,
+  type ApiError,
   type OrderType,
   useOrderAdjustments,
   useSettleQuote,
@@ -49,6 +50,7 @@ import {
   useVoidOrderItem,
   deriveTabState,
   resolveServeLabel,
+  awaitingReplay,
   isUnconfirmedItemId,
   resolveKitchenBehavior,
   resolveOutlet,
@@ -444,7 +446,12 @@ export function TabPage() {
               : {}),
           },
         ],
-        optimistic: { menu_item_name: mi.name, unit_price_cents: unitCents },
+        optimistic: {
+          menu_item_name: mi.name,
+          unit_price_cents: unitCents,
+          base_price_cents: mi.price_cents,
+        },
+        optimisticAddOns: addOns,
       });
       toast.success(`Added ${mi.name}`, formatNPR(unitCents));
     }
@@ -513,13 +520,15 @@ export function TabPage() {
    *  line's add-ons afterwards. */
   const setLineAddOns = (it: OrderItemRow, addOns: OrderItemAddOn[]) => {
     if (!orderId || it.voided_at || isUnconfirmedItemId(it.id)) return;
-    void updateItem.mutateAsync({
-      orderId,
-      itemId: it.id,
-      patch: { add_ons: toAddOnChoices(addOns, () => crypto.randomUUID()) },
-      optimisticAddOns: addOns,
-      offlineLabel: `${it.menu_item_name} add-ons`,
-    });
+    updateItem
+      .mutateAsync({
+        orderId,
+        itemId: it.id,
+        patch: { add_ons: toAddOnChoices(addOns, () => crypto.randomUUID()) },
+        optimisticAddOns: addOns,
+        offlineLabel: `${it.menu_item_name} add-ons`,
+      })
+      .catch((e: ApiError) => toast.error("Couldn't change add-ons", e.message));
   };
 
   const onNotes = (itemId: string, notes: string) => {
@@ -615,10 +624,13 @@ export function TabPage() {
     send.mutate(orderId, {
       onSuccess: (data) => {
         setConfirmingSend(false);
-        toast.success(
-          `${data.sent} item${data.sent === 1 ? '' : 's'} sent to kitchen`,
-          'cooks notified',
-        );
+        const count = `${data.sent} item${data.sent === 1 ? '' : 's'}`;
+        if (awaitingReplay(orderId)) {
+          // The kitchen screen has NOT got this yet, so don't say it has.
+          toast.info(`${count} waiting to send`, 'The kitchen gets them when the connection is back.');
+        } else {
+          toast.success(`${count} sent to kitchen`, 'cooks notified');
+        }
         if (kitchenPrintOn && docket.length > 0) {
           printDocketsByOutlet(docket, { respectRole: true });
         }
@@ -885,12 +897,16 @@ export function TabPage() {
                   }
                   const next = it.qty + delta;
                   if (next <= 0) return;
-                  void updateItem.mutateAsync({
-                    orderId,
-                    itemId: it.id,
-                    patch: { qty: next },
-                    offlineLabel: `${it.menu_item_name} ×${formatQty(next)}`,
-                  });
+                  // .catch, not mutate's onError: that only fires for the latest
+                  // call, so fast taps would hide an earlier refusal.
+                  updateItem
+                    .mutateAsync({
+                      orderId,
+                      itemId: it.id,
+                      patch: { qty: next },
+                      offlineLabel: `${it.menu_item_name} ×${formatQty(next)}`,
+                    })
+                    .catch((e: ApiError) => toast.error("Couldn't change quantity", e.message));
                 }}
                 onVoid={() => {
                   if (it.voided_at) return;
@@ -902,12 +918,18 @@ export function TabPage() {
                   // Anything already sent still routes through VoidModal so
                   // we capture a reason + approver for the audit trail.
                   if (it.kitchen_status === 'pending') {
-                    // Capture what's needed to restore the line before it's gone.
+                    // Capture what's needed to restore the line before it's gone,
+                    // extras included: without them it came back at the plain price.
+                    const addOns = it.add_ons ?? [];
                     const restore = {
                       id: crypto.randomUUID(),
                       menu_item_id: it.menu_item_id,
                       qty: it.qty,
                       notes: it.notes || undefined,
+                      modifiers: it.modifiers ?? undefined,
+                      ...(addOns.length > 0
+                        ? { add_ons: toAddOnChoices(addOns, () => crypto.randomUUID()) }
+                        : {}),
                     };
                     voidItem.mutate(
                       { orderId, itemId: it.id, reason: '', offlineLabel: `Remove ${it.menu_item_name}` },
@@ -923,7 +945,16 @@ export function TabPage() {
                               label: 'Undo',
                               run: () =>
                                 addItems.mutate(
-                                  { orderId, items: [restore] },
+                                  {
+                                    orderId,
+                                    items: [restore],
+                                    optimistic: {
+                                      menu_item_name: it.menu_item_name,
+                                      unit_price_cents: it.unit_price_cents,
+                                      base_price_cents: it.base_price_cents,
+                                    },
+                                    optimisticAddOns: addOns,
+                                  },
                                   { onError: (e) => toast.error("Couldn't restore", e.message) },
                                 ),
                             },

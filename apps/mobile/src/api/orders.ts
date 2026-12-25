@@ -21,7 +21,8 @@ import { recomputeOrderDerived } from './orderDerive';
 import { qk } from './queryKeys';
 import { useTenantStore } from '../stores/tenant';
 import { isOffline } from '../stores/connectivity';
-import { enqueueOp } from '../offline/queue';
+import { hasUnsentOps, sendOrQueue } from '../offline/queue';
+import { replayQueuedOps } from '../offline/replay';
 
 export type SendResult = {
   sent: number;
@@ -60,6 +61,30 @@ function patchOrder(qc: QueryClient, key: readonly unknown[], fn: (o: Order) => 
   return prev;
 }
 
+/** True while this order's latest changes haven't reached the server, so a
+ *  refetch would bring back a tab without them. */
+export function awaitingReplay(orderId: string): boolean {
+  return isOffline() || hasUnsentOps(orderId);
+}
+
+/** A line change moves the tab, what is owed, and any category promotion (the
+ *  server re-computes those on every change). */
+function invalidateLineMoney(qc: QueryClient, slug: string, orderId: string) {
+  void qc.invalidateQueries({ queryKey: qk.order(slug, orderId) });
+  void qc.invalidateQueries({ queryKey: qk.orderQuote(slug, orderId) });
+  void qc.invalidateQueries({ queryKey: qk.orderAdjustments(slug, orderId) });
+}
+
+/** Undo one refused line change, leaving the rest of the tab alone. */
+function restoreLine(qc: QueryClient, key: readonly unknown[], prev: Order | undefined, itemId: string) {
+  const line = prev?.items?.find((i) => i.id === itemId);
+  if (!line) return;
+  patchOrder(qc, key, (o) => ({
+    ...o,
+    items: (o.items ?? []).map((i) => (i.id === itemId ? line : i)),
+  }));
+}
+
 export function useOrders(status: OrderStatus = 'open') {
   const slug = useSlug();
   return useQuery({
@@ -74,9 +99,17 @@ export function useOrders(status: OrderStatus = 'open') {
 
 export function useOrder(orderId: string | undefined) {
   const slug = useSlug();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: qk.order(slug ?? '', orderId ?? ''),
-    queryFn: () => api.get<Order>(`/v1/orders/${orderId}`, { tenantSlug: slug }),
+    // While this device still has unsent changes to the tab, what it shows is
+    // newer than what the server has: a refetch would make those lines vanish,
+    // and staff would add them again. The replay refreshes the tab when done.
+    queryFn: async () => {
+      const fresh = await api.get<Order>(`/v1/orders/${orderId}`, { tenantSlug: slug });
+      const shown = qc.getQueryData<Order>(qk.order(slug ?? '', orderId ?? ''));
+      return shown && hasUnsentOps(orderId) ? shown : fresh;
+    },
     enabled: !!slug && !!orderId,
   });
 }
@@ -107,24 +140,27 @@ export function useAddOrderItems() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: AddOrderItemsVars) => {
-      // Offline: capture for replay; the optimistic cache row (added in
-      // onMutate) IS the state until the queue drains. Client line ids make
-      // the eventual POST idempotent.
-      if (isOffline()) {
-        const it = vars.items[0];
-        enqueueOp({
+      // When it can't be sent: captured for replay; the optimistic cache row
+      // (added in onMutate) IS the state until the queue drains. Client line ids
+      // make the eventual POST idempotent.
+      const it = vars.items[0];
+      const label =
+        vars.items.length > 1
+          ? `Add ${vars.items.length} items`
+          : it
+            ? `${formatQty(it.qty)}× ${vars.optimistic?.menu_item_name ?? vars.optimisticLines?.[0]?.menu_item_name ?? 'item'}`
+            : 'Add items';
+      return sendOrQueue<{ items: OrderItemRow[] }>(
+        {
           tenantSlug: slug ?? '',
           orderId: vars.orderId,
           kind: 'add_items',
           payload: { items: vars.items },
-          label: it ? `${formatQty(it.qty)}× ${vars.optimistic?.menu_item_name ?? 'item'}` : 'Add items',
-        });
-        return Promise.resolve({ items: [] as OrderItemRow[] });
-      }
-      return api.post<{ items: OrderItemRow[] }>(
-        `/v1/orders/${vars.orderId}/items`,
-        { items: vars.items },
-        { tenantSlug: slug },
+          label,
+        },
+        () => api.post(`/v1/orders/${vars.orderId}/items`, { items: vars.items }, { tenantSlug: slug }),
+        () => ({ items: [] }),
+        () => void replayQueuedOps(qc),
       );
     },
     onMutate: async (vars) => {
@@ -158,18 +194,24 @@ export function useAddOrderItems() {
           created_at: new Date().toISOString(),
         };
         qc.setQueryData(key, recomputeOrderDerived({ ...prev, items: [...(prev.items ?? []), line] }));
+      } else if (prev && vars.optimisticLines) {
+        const lines = vars.optimisticLines.map((l) => ({ ...l, order_id: vars.orderId }));
+        qc.setQueryData(key, recomputeOrderDerived({ ...prev, items: [...(prev.items ?? []), ...lines] }));
       }
-      return { prev, key };
+      return { key };
     },
-    onError: (_e, _vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev);
+    onError: (_e, vars, ctx) => {
+      // Take back only the refused lines. Restoring a snapshot of the whole tab
+      // would also drop any other line added since.
+      const refused = new Set(vars.items.map((i) => i.id));
+      if (ctx) patchOrder(qc, ctx.key, (o) => ({ ...o, items: (o.items ?? []).filter((i) => !refused.has(i.id)) }));
     },
     onSettled: (_d, _e, vars) => {
       // Released whether the insert succeeded or failed: on failure the
       // optimistic row is rolled back, so nothing is left pointing at the id.
       for (const it of vars.items) inFlightAddIds.delete(it.id);
-      if (isOffline()) return; // the optimistic cache is the truth until replay
-      void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', vars.orderId) });
+      if (awaitingReplay(vars.orderId)) return; // the optimistic cache is the truth until replay
+      invalidateLineMoney(qc, slug ?? '', vars.orderId);
       void qc.invalidateQueries({ queryKey: qk.orders(slug ?? '') });
     },
   });
@@ -189,17 +231,18 @@ export function useUpdateOrderItem() {
       /** Priced rows for the cache only — the PATCH sends ids, the server prices. */
       optimisticAddOns?: OrderItemAddOn[];
     }) => {
-      if (isOffline()) {
-        enqueueOp({
+      return sendOrQueue<unknown>(
+        {
           tenantSlug: slug ?? '',
           orderId: vars.orderId,
           kind: 'update_item',
           payload: { itemId: vars.itemId, patch: vars.patch },
           label: 'Edit line',
-        });
-        return Promise.resolve(undefined);
-      }
-      return api.patch(`/v1/orders/${vars.orderId}/items/${vars.itemId}`, vars.patch, { tenantSlug: slug });
+        },
+        () => api.patch(`/v1/orders/${vars.orderId}/items/${vars.itemId}`, vars.patch, { tenantSlug: slug }),
+        () => undefined,
+        () => void replayQueuedOps(qc),
+      );
     },
     onMutate: async (vars) => {
       const key = qk.order(slug ?? '', vars.orderId);
@@ -224,12 +267,13 @@ export function useUpdateOrderItem() {
       }));
       return { prev, key };
     },
-    onError: (_e, _vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev);
+    onError: (_e, vars, ctx) => {
+      if (ctx) restoreLine(qc, ctx.key, ctx.prev, vars.itemId);
     },
     onSettled: (_d, _e, vars) => {
-      if (isOffline()) return;
-      void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', vars.orderId) });
+      if (awaitingReplay(vars.orderId)) return;
+      invalidateLineMoney(qc, slug ?? '', vars.orderId);
+      void qc.invalidateQueries({ queryKey: qk.orders(slug ?? '') });
     },
   });
 }
@@ -239,20 +283,22 @@ export function useVoidOrderItem() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: { orderId: string; itemId: string; reason?: string }) => {
-      if (isOffline()) {
-        enqueueOp({
+      return sendOrQueue<unknown>(
+        {
           tenantSlug: slug ?? '',
           orderId: vars.orderId,
           kind: 'void_item',
           payload: { itemId: vars.itemId, reason: vars.reason ?? '' },
           label: 'Remove line',
-        });
-        return Promise.resolve(undefined);
-      }
-      return api.post(
-        `/v1/orders/${vars.orderId}/items/${vars.itemId}/void`,
-        { reason: vars.reason ?? '' },
-        { tenantSlug: slug },
+        },
+        () =>
+          api.post(
+            `/v1/orders/${vars.orderId}/items/${vars.itemId}/void`,
+            { reason: vars.reason ?? '' },
+            { tenantSlug: slug },
+          ),
+        () => undefined,
+        () => void replayQueuedOps(qc),
       );
     },
     onMutate: async (vars) => {
@@ -267,12 +313,12 @@ export function useVoidOrderItem() {
       }));
       return { prev, key };
     },
-    onError: (_e, _vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(ctx.key, ctx.prev);
+    onError: (_e, vars, ctx) => {
+      if (ctx) restoreLine(qc, ctx.key, ctx.prev, vars.itemId);
     },
     onSettled: (_d, _e, vars) => {
-      if (isOffline()) return;
-      void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', vars.orderId) });
+      if (awaitingReplay(vars.orderId)) return;
+      invalidateLineMoney(qc, slug ?? '', vars.orderId);
       void qc.invalidateQueries({ queryKey: qk.orders(slug ?? '') });
     },
   });
@@ -283,7 +329,7 @@ export function useSendOrderToKitchen() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (orderId: string): Promise<SendResult> => {
-      if (isOffline()) {
+      const queued = (): SendResult => {
         // Count the pending lines BEFORE flipping them (order matters), then
         // optimistically mark them in_progress so the tab reflects the send.
         // The real send-to-kitchen replays (idempotently) when the queue drains.
@@ -301,19 +347,17 @@ export function useSendOrderToKitchen() {
               : i,
           ),
         }));
-        enqueueOp({
-          tenantSlug: slug ?? '',
-          orderId,
-          kind: 'send_kitchen',
-          payload: {},
-          label: 'Send to kitchen',
-        });
-        return Promise.resolve({ sent, to_kitchen: sent, marked_ready: 0, auto_served: 0 });
-      }
-      return api.post<SendResult>(`/v1/orders/${orderId}/send-to-kitchen`, {}, { tenantSlug: slug });
+        return { sent, to_kitchen: sent, marked_ready: 0, auto_served: 0 };
+      };
+      return sendOrQueue(
+        { tenantSlug: slug ?? '', orderId, kind: 'send_kitchen', payload: {}, label: 'Send to kitchen' },
+        () => api.post<SendResult>(`/v1/orders/${orderId}/send-to-kitchen`, {}, { tenantSlug: slug }),
+        queued,
+        () => void replayQueuedOps(qc),
+      );
     },
     onSettled: (_d, _e, orderId) => {
-      if (isOffline()) return;
+      if (awaitingReplay(orderId)) return;
       void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', orderId) });
       void qc.invalidateQueries({ queryKey: qk.orders(slug ?? '') });
       void qc.invalidateQueries({ queryKey: qk.kitchenTickets(slug ?? '') });

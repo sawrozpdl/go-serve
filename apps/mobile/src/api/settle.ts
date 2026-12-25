@@ -145,6 +145,7 @@ export function useCloseOrder() {
       void qc.invalidateQueries({ queryKey: qk.order(slug ?? '', orderId) });
       void qc.invalidateQueries({ queryKey: qk.orders(slug ?? '') });
       void qc.invalidateQueries({ queryKey: qk.tables(slug ?? '') });
+      void qc.invalidateQueries({ queryKey: qk.orderHistoryAll(slug ?? '') });
     },
   });
 }

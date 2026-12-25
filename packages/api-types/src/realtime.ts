@@ -42,11 +42,22 @@ export function mapEventToInvalidations(ev: WSEvent, slug: string): Invalidation
       const orderID = ev.ref?.order_id;
       if (orderID) keys.push(['order', slug, orderID]);
       // Item-level changes refresh kitchen tickets + the settle quote so an
-      // open settle view on another device reflects newly added/voided lines.
-      if (ev.action.startsWith('order.item.') || ev.action === 'order.items.sent') {
+      // open settle view on another device reflects newly added/edited/voided
+      // lines. The plural form covers order.items.added and order.items.sent.
+      // Adjustments too: a category promotion is re-computed on every change.
+      if (ev.action.startsWith('order.item.') || ev.action.startsWith('order.items.')) {
         keys.push(['kitchen-tickets', slug]);
-        if (orderID) keys.push(['order-quote', slug, orderID]);
+        if (orderID) {
+          keys.push(['order-quote', slug, orderID]);
+          keys.push(['order-adjustments', slug, orderID]);
+        }
       }
+      // A discount given or taken off on another till changes what is owed.
+      if (ev.action.startsWith('order.adjustment.') && orderID) {
+        keys.push(['order-quote', slug, orderID]);
+        keys.push(['order-adjustments', slug, orderID]);
+      }
+      if (ev.action === 'order.closed') keys.push(['order-history', slug]);
       // Payment events move drawer money — refresh the payment list, quote, and
       // the shift's live expected-cash on other devices.
       if (ev.action.startsWith('order.payment.')) {
@@ -64,6 +75,19 @@ export function mapEventToInvalidations(ev: WSEvent, slug: string): Invalidation
     default:
       return [];
   }
+}
+
+/** What to refresh when a socket comes BACK. Events are not replayed, so anything
+ * that changed while it was down was never announced: a ticket sent in that gap
+ * would otherwise sit unseen until something else touched the kitchen screen. */
+export function reconnectInvalidations(slug: string): InvalidationKey[] {
+  return [
+    ...pollInvalidations(slug),
+    ['order-quote', slug],
+    ['order-adjustments', slug],
+    ['order-payments', slug],
+    ['current-shift', slug],
+  ];
 }
 
 /** The query families the HTTP-poll fallback refreshes when the socket is down

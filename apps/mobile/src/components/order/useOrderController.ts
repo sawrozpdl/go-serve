@@ -28,6 +28,7 @@ import {
   useOrder,
   useOrders,
   useOpenOrder,
+  awaitingReplay,
   useAddOrderItems,
   useUpdateOrderItem,
   useVoidOrderItem,
@@ -64,6 +65,24 @@ import { discountTotal, checkoutChargesHint, afterDiscount } from '@/order/total
 /** Where a tab is being moved: a table (null = detach to take-away), or a
  *  specific open order to merge into (its label feeds the success toast). */
 export type MoveTarget = { tableId: string | null } | { orderId: string; label: string };
+
+/** Say so when the server refuses a change. The line snaps back on its own, which
+ *  without a word looks like a missed tap. A .catch, not mutate's onError option:
+ *  that one only fires for the latest call, so fast taps would hide a refusal. */
+const onRefused = (title: string) => (e: unknown) => {
+  toast.error(title, errorText(e));
+};
+
+/** Never claim the kitchen has something that is still on this phone. */
+function toastSent(orderId: string, sent: number) {
+  const count = `${sent} item${sent === 1 ? '' : 's'}`;
+  haptics.notifySuccess();
+  if (awaitingReplay(orderId)) {
+    toast.success(`${count} waiting to send`, 'The kitchen gets them when the connection is back.');
+  } else {
+    toast.success(`${count} sent to kitchen`);
+  }
+}
 
 export function useOrderController() {
   const params = useLocalSearchParams<{ orderId: string; tableId?: string; tableName?: string }>();
@@ -151,6 +170,7 @@ export function useOrderController() {
   const setDraftItems = useDraftCart((s) => s.setItems);
   const setDraftLabel = useDraftCart((s) => s.setLabel);
   const clearDraft = useDraftCart((s) => s.clear);
+  const setOpenedId = useDraftCart((s) => s.setOpenedId);
 
   const draft: Order = useMemo(
     () =>
@@ -260,6 +280,9 @@ export function useOrderController() {
   const ensureRef = useRef<Promise<string> | null>(null);
   const ensureOrderId = useCallback(async (): Promise<string> => {
     if (orderId) return orderId;
+    // An earlier try opened the tab but its lines were refused: use that one.
+    const opened = useDraftCart.getState().openedId;
+    if (opened) return opened;
     if (ensureRef.current) return ensureRef.current;
     ensureRef.current = openOrder
       .mutateAsync({
@@ -270,14 +293,16 @@ export function useOrderController() {
         staff_meal: draftStaffMeal || undefined,
       })
       .then((o) => {
-        setCreatedId(o.id);
+        // Not setCreatedId yet: switching to the server's tab before it has the
+        // lines would show an empty ticket and strand the cart.
+        setOpenedId(o.id);
         return o.id;
       })
       .finally(() => {
         ensureRef.current = null;
       });
     return ensureRef.current;
-  }, [orderId, openOrder, draftTableId, draftLabel, draftStaffMeal, params.tableId]);
+  }, [orderId, openOrder, setOpenedId, draftTableId, draftLabel, draftStaffMeal, params.tableId]);
 
   // A staff meal takes no money, so there is nothing to settle — opening the
   // payment sheet would only lead to a refusal from the API. It closes to its
@@ -372,9 +397,9 @@ export function useOrderController() {
       // Existing order: add straight to the server (queued when offline).
       const stack = stackWith(order.items ?? [], stackItems);
       if (stack) {
-        updateItem.mutate({ orderId, itemId: stack.id, patch: { qty: stack.qty + 1 } });
+        void updateItem.mutateAsync({ orderId, itemId: stack.id, patch: { qty: stack.qty + 1 } }).catch(onRefused(`Could not add ${mi.name}`));
       } else {
-        addItems.mutate({
+        void addItems.mutateAsync({
           orderId,
           items: [
             {
@@ -396,7 +421,7 @@ export function useOrderController() {
             base_price_cents: mi.price_cents,
           },
           optimisticAddOns: addOns,
-        });
+        }).catch(onRefused(`Could not add ${mi.name}`));
       }
     },
     [orderId, stackPref, stackItems, order.items, setDraftItems, updateItem, addItems],
@@ -444,8 +469,9 @@ export function useOrderController() {
         );
         return;
       }
-      if (line.qty <= 1) voidItem.mutate({ orderId, itemId: line.id });
-      else updateItem.mutate({ orderId, itemId: line.id, patch: { qty: line.qty - 1 } });
+      const refused = onRefused(`Could not remove ${mi.name}`);
+      if (line.qty <= 1) void voidItem.mutateAsync({ orderId, itemId: line.id }).catch(refused);
+      else void updateItem.mutateAsync({ orderId, itemId: line.id, patch: { qty: line.qty - 1 } }).catch(refused);
     },
     [orderId, order.items, setDraftItems, voidItem, updateItem],
   );
@@ -515,6 +541,7 @@ export function useOrderController() {
         const id = await ensureOrderId();
         await addItems.mutateAsync({
           orderId: id,
+          optimisticLines: cart,
           items: cart.map((i) => ({
             id: i.id,
             menu_item_id: i.menu_item_id,
@@ -530,30 +557,34 @@ export function useOrderController() {
               : {}),
           })),
         });
+        // The tab has its lines, so it is the real one from here: if only the
+        // send fails, Send stays on this tab and nothing is added twice.
+        setCreatedId(id);
+        clearDraft();
         const res = await send.mutateAsync(id);
-        haptics.notifySuccess();
-        toast.success(`${res.sent} item${res.sent === 1 ? '' : 's'} sent to kitchen`);
+        toastSent(id, res.sent);
         if (shouldPrintKot(prefs) && docket.length > 0) {
           await printOutletDockets(docket, false);
         }
-        clearDraft();
       } catch (e) {
-        toast.error('Could not send', (e as Error).message);
+        // The tab was cancelled or settled elsewhere: the next try opens afresh.
+        const { status, code } = e as { status?: number; code?: string };
+        if (status === 404 || code === 'order_not_open') setOpenedId(null);
+        toast.error('Could not send', errorText(e));
       }
       return;
     }
 
     try {
       const res = await send.mutateAsync(orderId);
-      haptics.notifySuccess();
-      toast.success(`${res.sent} item${res.sent === 1 ? '' : 's'} sent to kitchen`);
+      toastSent(orderId, res.sent);
       if (shouldPrintKot(prefs) && docket.length > 0) {
         await printOutletDockets(docket, false);
       }
     } catch (e) {
       toast.error('Could not send', (e as Error).message);
     }
-  }, [orderId, order, draftItems, ensureOrderId, addItems, clearDraft, menuItems.data, categories.data, prefs, send, printOutletDockets]);
+  }, [orderId, order, draftItems, ensureOrderId, addItems, clearDraft, setOpenedId, menuItems.data, categories.data, prefs, send, printOutletDockets]);
 
   const doReprint = useCallback(async () => {
     if (sent.length === 0) return;
@@ -622,8 +653,8 @@ export function useOrderController() {
       }
       // The line's insert is still in flight — a PATCH/void would race it.
       if (isUnconfirmedItemId(itemId)) return;
-      if (qty <= 0) voidItem.mutate({ orderId, itemId });
-      else updateItem.mutate({ orderId, itemId, patch: { qty } });
+      if (qty <= 0) void voidItem.mutateAsync({ orderId, itemId }).catch(onRefused('Could not remove'));
+      else void updateItem.mutateAsync({ orderId, itemId, patch: { qty } }).catch(onRefused('Could not change quantity'));
     },
     [orderId, setDraftItems, voidItem, updateItem],
   );
@@ -649,7 +680,7 @@ export function useOrderController() {
         return;
       }
       if (isUnconfirmedItemId(itemId)) return;
-      updateItem.mutate({ orderId, itemId, patch: { notes } });
+      void updateItem.mutateAsync({ orderId, itemId, patch: { notes } }).catch(onRefused('Could not save note'));
     },
     [orderId, setDraftItems, updateItem],
   );
@@ -702,12 +733,12 @@ export function useOrderController() {
         return;
       }
       if (isUnconfirmedItemId(line.id)) return;
-      updateItem.mutate({
+      void updateItem.mutateAsync({
         orderId,
         itemId: line.id,
         patch: { add_ons: toAddOnChoices(addOns, Crypto.randomUUID) },
         optimisticAddOns: addOns,
-      });
+      }).catch(onRefused('Could not change add-ons'));
     },
     [orderId, setDraftItems, updateItem],
   );
@@ -720,7 +751,7 @@ export function useOrderController() {
         return;
       }
       if (isUnconfirmedItemId(itemId)) return;
-      voidItem.mutate({ orderId, itemId, reason });
+      void voidItem.mutateAsync({ orderId, itemId, reason }).catch(onRefused('Could not remove'));
     },
     [orderId, setDraftItems, voidItem],
   );
@@ -729,13 +760,16 @@ export function useOrderController() {
   // caller can navigate away only on success. Nothing persisted (no orderId) is
   // a no-op success — the caller just leaves.
   const cancelOrder = useCallback(async (): Promise<boolean> => {
-    // Draft: nothing was ever persisted — discard the on-device cart and leave.
-    if (!orderId) {
+    // Draft: usually nothing was persisted — discard the on-device cart and
+    // leave. If a refused send already opened the tab, free the table too.
+    const target = orderId ?? useDraftCart.getState().openedId;
+    if (!target) {
       clearDraft();
       return true;
     }
     try {
-      await cancel.mutateAsync(orderId);
+      await cancel.mutateAsync(target);
+      if (!orderId) clearDraft();
       toast.success('Tab cancelled');
       return true;
     } catch (e) {
