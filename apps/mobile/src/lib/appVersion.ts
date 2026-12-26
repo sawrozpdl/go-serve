@@ -13,6 +13,14 @@
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 
+/**
+ * The version customers see (More → About). Deliberately separate from
+ * package.json's version, which is the EAS runtime version: lowering that
+ * would cut installed phones off from OTA updates. Web has its own copy in
+ * apps/web/src/lib/displayVersion.ts; keep the two equal.
+ */
+export const DISPLAY_VERSION = '1.0.0';
+
 /** Pure core, so the formatting is testable without the native modules. */
 export function formatAppVersion(
   version: string | undefined,

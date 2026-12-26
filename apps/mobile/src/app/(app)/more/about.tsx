@@ -6,7 +6,6 @@
 import { useState } from 'react';
 import { View, ScrollView, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import type { StampTone } from '@cafe-mgmt/design-tokens';
 import { AppText } from '@/components/ui/Text';
@@ -17,6 +16,7 @@ import { Button } from '@/components/ui/Button';
 import { ListRow } from '@/components/ui/ListRow';
 import { Stamp } from '@/components/ui/Stamp';
 import { useTheme } from '@/theme';
+import { DISPLAY_VERSION } from '@/lib/appVersion';
 import { toast } from '@/lib/toast';
 import { useAuthStore } from '@/stores/auth';
 
@@ -134,7 +134,7 @@ export default function About() {
       >
         <Section title="Version">
           <Card style={{ gap: theme.spacing[1] }}>
-            <ListRow title="App version" value={Constants.expoConfig?.version ?? '—'} />
+            <ListRow title="App version" value={DISPLAY_VERSION} />
             <ListRow title="Running" value={Updates.isEmbeddedLaunch ? 'Bundled build' : 'OTA update'} />
             <ListRow title="Channel" value={Updates.channel ?? '—'} />
             <ListRow title="Runtime version" value={Updates.runtimeVersion ?? '—'} />

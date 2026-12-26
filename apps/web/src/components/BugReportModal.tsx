@@ -15,6 +15,7 @@ import {
 import { useSubmitBugReport, useMyBugReports, type BugKind, type MyBugReport } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Modal } from '@/components/Modal';
+import { REPORT_VERSION } from '@/lib/displayVersion';
 
 type Props = {
   open: boolean;
@@ -295,7 +296,7 @@ export function BugReportModal({ open, onClose }: Props) {
                   <dt>Page</dt>
                   <dd>{window.location.pathname}</dd>
                   <dt>App</dt>
-                  <dd>v{__APP_VERSION__}</dd>
+                  <dd>v{REPORT_VERSION}</dd>
                   <dt>Screen</dt>
                   <dd>
                     {window.innerWidth}×{window.innerHeight}

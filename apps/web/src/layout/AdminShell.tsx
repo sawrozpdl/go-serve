@@ -23,6 +23,7 @@ import { branchLabel, hasBranches, isOverviewRoute } from '@/lib/branches';
 import { useOverview } from '@/lib/useBranchNav';
 import { PickBranch } from '@/components/PickBranch';
 import { visibleSections } from '@/layout/navConfig';
+import { DISPLAY_VERSION } from '@/lib/displayVersion';
 
 // Widths where the sidebar renders as an off-canvas drawer rather than an
 // inline rail — kept in sync with the matching media query in admin.css.
@@ -318,12 +319,12 @@ export function AdminShell() {
   );
 }
 
-/** Tiny version chip pinned at the very bottom of the sidebar. Shows SemVer
- *  always; expands to "v1.1.0 · abc1234" with build timestamp tooltip when
+/** Tiny version chip pinned at the very bottom of the sidebar. Shows the public
+ *  version always; expands to "v1.0.0 · abc1234" with build timestamp tooltip when
  *  the sidebar isn't collapsed. Constants are baked at build time by
  *  `vite.config.ts` so this is zero-runtime-cost. */
 function VersionBadge({ collapsed }: { collapsed: boolean }) {
-  const version = __APP_VERSION__;
+  const version = DISPLAY_VERSION;
   const sha = __APP_GIT_SHA__;
   const buildTime = __APP_BUILD_TIME__;
   const built = buildTime ? new Date(buildTime).toLocaleString() : '';

@@ -760,6 +760,7 @@ export async function request<T>(
 // =========================================================================
 
 import { matches, type Permission } from '@cafe-mgmt/rbac';
+import { REPORT_VERSION } from './displayVersion';
 
 
 
@@ -5211,7 +5212,7 @@ export function useSubmitBugReport() {
       if (input.title) fd.append('title', input.title);
       fd.append('description', input.description);
       fd.append('page_url', window.location.href);
-      fd.append('app_version', __APP_VERSION__);
+      fd.append('app_version', REPORT_VERSION);
       fd.append('user_agent', navigator.userAgent);
       fd.append('viewport', `${window.innerWidth}x${window.innerHeight}`);
       for (const f of input.files) fd.append('files', f);
